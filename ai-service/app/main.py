@@ -1,4 +1,7 @@
-"""Tempo AI service.
+"""Tempo AI service: HTTP layer and wiring.
+
+This file only (1) creates the shared objects at startup and connects them,
+and (2) turns HTTP requests into calls to the modules that do the work.
 
 Run:  uvicorn app.main:app --reload --port 8001
 Docs: http://localhost:8001/docs
@@ -8,18 +11,40 @@ import logging
 import secrets
 import time
 import uuid
+from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi.responses import JSONResponse
 
+from app import db, health, metrics
 from app.config import Settings, get_settings
+from app.llm import OllamaClient
 from app.mock import mock_respond
 from app.schemas import MessageRequest, MessageResponse
 
 settings = get_settings()
-logging.basicConfig(level=settings.log_level, format="%(asctime)s %(levelname)s %(message)s")
+logging.basicConfig(level=settings.log_level, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 log = logging.getLogger("ai")
 
-app = FastAPI(title="Tempo AI Service", version="0.1.0")
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Startup: open connections and build the LLM client. Shutdown: close them."""
+    await db.connect(settings.database_url)
+    app.state.llm = OllamaClient(
+        base_url=settings.ollama_url,
+        chat_model=settings.chat_model,
+        embed_model=settings.embed_model,
+        timeout_seconds=settings.llm_timeout_seconds,
+        context_tokens=settings.llm_context_tokens,
+        recorder=metrics.record_llm_call,
+    )
+    yield
+    await app.state.llm.close()
+    await db.close()
+
+
+app = FastAPI(title="Tempo AI Service", version="0.2.0", lifespan=lifespan)
 
 
 @app.middleware("http")
@@ -59,13 +84,17 @@ def check_token(
 
 @app.get("/health/live")
 def health_live() -> dict:
+    """The process is running."""
     return {"status": "ok"}
 
 
 @app.get("/health/ready")
-def health_ready() -> dict:
-    # Step 1 adds real checks for PostgreSQL, Qdrant and Ollama.
-    return {"status": "ok", "mode": settings.mode}
+async def health_ready(request: Request):
+    """Every dependency is reachable. 503 with the failing checks if not."""
+    checks = await health.readiness(request.app.state.llm, settings.qdrant_url)
+    ready = all(value == "ok" for value in checks.values())
+    body = {"status": "ok" if ready else "degraded", "mode": settings.mode, "checks": checks}
+    return JSONResponse(body, status_code=200 if ready else 503)
 
 
 @app.post("/v1/messages", response_model=MessageResponse, dependencies=[Depends(check_token)])

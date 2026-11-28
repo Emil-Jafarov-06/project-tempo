@@ -1,0 +1,74 @@
+# AI stack for local development: the AI service plus everything it needs.
+# Later this merges into one docker-compose.yml at the repo root shared with the backend
+# (one Postgres for everyone; the AI service only uses the `ai` schema).
+#
+#   docker compose up -d                 start everything
+#   docker compose up -d ollama qdrant postgres   only the dependencies (run the app with uvicorn)
+#   docker compose logs -f ai-service    follow the app logs
+#   docker compose down                  stop (data and models are kept)
+
+name: tempo-ai
+
+services:
+  ai-service:
+    build: .
+    ports:
+      - "8001:8001"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      AI_OLLAMA_URL: http://ollama:11434
+      AI_QDRANT_URL: http://qdrant:6333
+      AI_DATABASE_URL: postgresql://tempo:tempo@postgres:5432/tempo
+    depends_on:
+      postgres:
+        condition: service_healthy
+      qdrant:
+        condition: service_started
+      ollama:
+        condition: service_started
+
+  ollama:
+    image: ollama/ollama
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama:/root/.ollama
+    environment:
+      OLLAMA_KEEP_ALIVE: 30m   # keep the model in GPU memory between requests
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+  qdrant:
+    image: qdrant/qdrant
+    ports:
+      - "6333:6333"
+    volumes:
+      - qdrant:/qdrant/storage
+
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: tempo
+      POSTGRES_PASSWORD: tempo
+      POSTGRES_DB: tempo
+    ports:
+      - "5433:5432"   # 5433 on your machine, so it doesn't clash with a local Postgres
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tempo"]
+      interval: 5s
+      retries: 10
+
+volumes:
+  ollama:
+    external: true   # created by your earlier `docker run -v ollama:...`; keeps the downloaded models
+  qdrant:
+  pgdata:

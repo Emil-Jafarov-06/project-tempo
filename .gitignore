@@ -28,3 +28,8 @@ media/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Local only: agent instructions and project docs
+AGENTS.md
+CLAUDE.md
+docs/

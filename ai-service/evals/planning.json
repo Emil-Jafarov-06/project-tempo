@@ -1,0 +1,49 @@
+[
+  {
+    "name": "move missed reading",
+    "message": "I couldn't finish my reading yesterday, move it to Friday morning",
+    "expect": "plan"
+  },
+  {
+    "name": "schedule gym twice",
+    "message": "Schedule the gym twice this week, in the evening",
+    "expect": "plan"
+  },
+  {
+    "name": "refuse to move fixed lecture",
+    "message": "Move my algorithms lecture to Friday",
+    "expect": "no_plan"
+  },
+  {
+    "name": "plan everything",
+    "message": "Plan time for all my open tasks this week",
+    "expect": "plan"
+  },
+  {
+    "name": "long task gets split",
+    "message": "Plan my essay before the deadline",
+    "add_tasks": [
+      {"id": "55555555-5555-4555-8555-555555555555", "title": "History essay", "category": "writing",
+       "priority": "high", "deadline": "2026-11-28T18:00:00+04:00", "est_minutes": 300, "status": "open"}
+    ],
+    "expect": "plan"
+  },
+  {
+    "name": "impossible deadline",
+    "message": "Plan my report today",
+    "add_tasks": [
+      {"id": "66666666-6666-4666-8666-666666666666", "title": "Lab report", "category": "study",
+       "priority": "high", "deadline": "2026-11-25T15:00:00+04:00", "est_minutes": 180, "status": "open"}
+    ],
+    "expect": "no_plan"
+  },
+  {
+    "name": "busy day",
+    "message": "Find an hour for the gym tomorrow",
+    "add_events": [
+      {"id": "77777777-7777-4777-8777-777777777777", "task_id": null, "title": "Work shift",
+       "start": "2026-11-26T12:00:00+04:00", "end": "2026-11-26T18:00:00+04:00", "is_fixed": true}
+    ],
+    "expect": "plan"
+  }
+]

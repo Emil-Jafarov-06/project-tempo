@@ -25,6 +25,14 @@ class LLMError(Exception):
     """The model was unreachable, too slow, or returned something unusable."""
 
 
+class LLMOutputError(LLMError):
+    """Ollama answered, but the answer did not match the requested schema.
+
+    A separate type because callers treat it differently from an outage:
+    asking again can help, while a 503 is right when Ollama is down.
+    """
+
+
 class OllamaClient:
     """A small client for the three Ollama endpoints we use: /api/chat, /api/embed, /api/tags."""
 
@@ -72,7 +80,7 @@ class OllamaClient:
             ok, json_valid = True, True
             return result
         except ValidationError as exc:
-            raise LLMError(f"{component}: model output did not match the schema") from exc
+            raise LLMOutputError(f"{component}: model output did not match the schema") from exc
         except (httpx.HTTPError, KeyError, ValueError) as exc:
             raise LLMError(f"{component}: ollama call failed ({type(exc).__name__})") from exc
         finally:

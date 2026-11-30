@@ -16,9 +16,9 @@ from contextlib import asynccontextmanager
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 
-from app import db, health, metrics
+from app import db, health, metrics, pipeline
 from app.config import Settings, get_settings
-from app.llm import OllamaClient
+from app.llm import LLMError, OllamaClient
 from app.mock import mock_respond
 from app.schemas import MessageRequest, MessageResponse
 
@@ -98,7 +98,12 @@ async def health_ready(request: Request):
 
 
 @app.post("/v1/messages", response_model=MessageResponse, dependencies=[Depends(check_token)])
-def post_message(body: MessageRequest, request: Request) -> MessageResponse:
+async def post_message(body: MessageRequest, request: Request) -> MessageResponse:
+    request_id = request.state.request_id
     if settings.mode == "mock":
-        return mock_respond(body, request.state.request_id)
-    raise HTTPException(status_code=503, detail="live mode not implemented yet")
+        return mock_respond(body, request_id)
+    try:
+        return await pipeline.respond(body, request_id, request.app.state.llm, settings.chat_model)
+    except LLMError as exc:
+        log.error("request_id=%s ai unavailable: %s", request_id, exc)
+        raise HTTPException(status_code=503, detail="AI temporarily unavailable") from exc

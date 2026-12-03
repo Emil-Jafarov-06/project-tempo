@@ -34,8 +34,9 @@ def test_done_tasks_are_left_out(base_request):
 
 def test_free_time_starts_now_and_respects_events_and_breaks(req):
     text = build_context(req).text
-    assert "Wed 25 Nov: 14:00-22:00" in text  # now is 14:00
-    assert "Thu 26 Nov: 09:00-09:50, 11:40-22:00" in text  # lecture 10:00-11:30 plus 10 min breaks
+    assert "Wed 25 Nov = 2026-11-25 (today): 14:00-22:00" in text  # now is 14:00
+    assert "Thu 26 Nov = 2026-11-26 (tomorrow): 09:00-09:50, 11:40-22:00" in text  # lecture + 10 min breaks
+    assert "Fri 27 Nov = 2026-11-27: 09:00-22:00" in text
 
 
 def test_history_only_when_available(base_request):

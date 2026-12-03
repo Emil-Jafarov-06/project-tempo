@@ -1,3 +1,5 @@
+"""Planner conversion: the model's day/part choices become exact, valid times."""
+
 import asyncio
 
 import pytest
@@ -5,67 +7,144 @@ import pytest
 from app.context import build_context
 from app.planner import SYSTEM_PROMPT, LLMPlan, propose, to_plan
 from app.schemas import CreateOp, DeleteOp, MessageRequest, MoveOp
+from app.validator import validate
 from tests.fakes import ScriptedLLM
+
+READING_EVENT = "22222222-2222-4222-8222-222222222222"  # E1 (Tue, past), task T1
+GYM_TASK = "44444444-4444-4444-8444-444444444444"  # T2
 
 
 @pytest.fixture
-def ctx(base_request):
-    return build_context(MessageRequest.model_validate(base_request))
+def req(base_request) -> MessageRequest:
+    return MessageRequest.model_validate(base_request)
+
+
+@pytest.fixture
+def ctx(req):
+    return build_context(req)
 
 
 def llm_plan(*ops, reply="ok") -> LLMPlan:
     return LLMPlan.model_validate({"reply": reply, "operations": [{"reason": "r", **o} for o in ops]})
 
 
-def test_move_label_and_local_time_become_uuid_and_aware_datetime(ctx):
+def times(op) -> str:
+    return f"{op.start.isoformat()} / {op.end.isoformat()}"
+
+
+def test_move_to_a_day_and_part(req, ctx):
     plan, errors = to_plan(
-        llm_plan({"op": "move", "event": "E1", "start": "2026-11-27 09:00", "end": "2026-11-27 10:30"}), ctx
+        llm_plan({"op": "move", "event": "E1", "day": "2026-11-27", "part": "morning"}), ctx, req
     )
     assert errors == []
     [op] = plan.operations
-    assert isinstance(op, MoveOp)
-    assert str(op.event_id) == "22222222-2222-4222-8222-222222222222"
-    assert op.start.isoformat() == "2026-11-27T09:00:00+04:00"
+    assert isinstance(op, MoveOp) and str(op.event_id) == READING_EVENT
+    assert times(op) == "2026-11-27T09:00:00+04:00 / 2026-11-27T10:30:00+04:00"  # keeps its 90 min
 
 
-def test_create_with_task(ctx):
-    plan, _ = to_plan(
-        llm_plan(
-            {
-                "op": "create",
-                "task": "T2",
-                "title": "Gym",
-                "start": "2026-11-27 18:00",
-                "end": "2026-11-27 19:00",
-            }
-        ),
-        ctx,
-    )
+def test_schedule_task_uses_corrected_length_by_default(req, ctx):
+    plan, _ = to_plan(llm_plan({"op": "schedule", "task": "T1", "day": "2026-11-27"}), ctx, req)
     [op] = plan.operations
-    assert isinstance(op, CreateOp) and str(op.task_id) == "44444444-4444-4444-8444-444444444444"
+    assert isinstance(op, CreateOp) and op.title == "Reading - Chapter 4"
+    assert (op.end - op.start).total_seconds() == 117 * 60  # 90 min x 1.3
 
 
-def test_delete(ctx):
-    plan, _ = to_plan(llm_plan({"op": "delete", "event": "E1"}), ctx)
+def test_several_blocks_never_overlap_and_pass_validation(req, ctx):
+    proposal = llm_plan(
+        {"op": "schedule", "task": "T1", "minutes": 90, "day": "2026-11-27", "part": "morning"},
+        {"op": "schedule", "task": "T2", "minutes": 60, "day": "2026-11-27", "part": "morning"},
+    )
+    plan, errors = to_plan(proposal, ctx, req)
+    assert errors == []
+    first, second = plan.operations
+    assert first.start.hour == 9 and second.start >= first.end  # placed one after the other
+    assert validate(plan, req) == []
+
+
+def test_exact_time_when_the_user_named_one(req, ctx):
+    plan, _ = to_plan(
+        llm_plan({"op": "schedule", "task": "T2", "day": "2026-11-27", "time": "18:00"}), ctx, req
+    )
+    assert plan.operations[0].start.isoformat() == "2026-11-27T18:00:00+04:00"
+
+
+def test_moved_event_frees_its_old_time_for_new_blocks(base_request):
+    base_request["calendar"]["events"][1]["start"] = "2026-11-27T09:00:00+04:00"  # reading on Fri 09:00
+    base_request["calendar"]["events"][1]["end"] = "2026-11-27T10:30:00+04:00"
+    req = MessageRequest.model_validate(base_request)
+    ctx = build_context(req)  # E1 = lecture (Thu), E2 = reading (Fri 09:00)
+    proposal = llm_plan(
+        {"op": "schedule", "task": "T2", "minutes": 60, "day": "2026-11-27", "part": "morning"},
+        {"op": "move", "event": "E2", "day": "2026-11-28", "part": "morning"},
+    )
+    plan, errors = to_plan(proposal, ctx, req)
+    assert errors == []
+    gym = next(op for op in plan.operations if isinstance(op, CreateOp))
+    assert gym.start.isoformat() == "2026-11-27T09:00:00+04:00"  # uses the time the move freed
+
+
+def test_delete(req, ctx):
+    plan, _ = to_plan(llm_plan({"op": "delete", "event": "E1"}), ctx, req)
     assert isinstance(plan.operations[0], DeleteOp)
 
 
-def test_invented_label_is_an_error(ctx):
-    plan, errors = to_plan(
-        llm_plan({"op": "move", "event": "E9", "start": "2026-11-27 09:00", "end": "2026-11-27 10:00"}), ctx
-    )
-    assert plan is None and errors == ["Unknown event label 'E9'. Use only labels from the input."]
+def test_fixed_event_is_refused_with_a_clear_message(req, ctx):
+    _, errors = to_plan(llm_plan({"op": "move", "event": "E2", "day": "2026-11-27"}), ctx, req)
+    assert errors == ["E2 'Algorithms lecture' is [FIXED] and cannot be changed."]
 
 
-def test_bad_time_format_is_an_error(ctx):
+def test_no_room_explains_the_free_time(req, ctx):
     _, errors = to_plan(
-        llm_plan({"op": "move", "event": "E1", "start": "Friday 9am", "end": "2026-11-27 10:00"}), ctx
+        llm_plan(
+            {
+                "op": "schedule",
+                "task": "T2",
+                "minutes": 60,
+                "day": "2026-11-26",
+                "part": "morning",
+                "keep_day": True,
+                "keep_part": True,
+            }
+        ),
+        ctx,
+        req,
     )
-    assert "not in the format YYYY-MM-DD HH:MM" in errors[0]
+    assert errors == [
+        "No free 60 min for 'Gym' on Thu 26 Nov in the morning. Free time that day: 09:00-09:50, 11:40-22:00."
+    ]
 
 
-def test_no_operations_means_no_plan_and_no_errors(ctx):
-    assert to_plan(llm_plan(), ctx) == (None, [])
+def test_deadline_is_respected(req, ctx):
+    # reading's deadline is Sat 28 Nov 23:59; the user insists on Sunday, which is too late
+    _, errors = to_plan(
+        llm_plan({"op": "schedule", "task": "T1", "day": "2026-11-29", "keep_day": True}), ctx, req
+    )
+    assert errors and errors[0].startswith("No free 117 min for 'Reading - Chapter 4' on Sun 29 Nov")
+
+
+def test_invented_or_missing_labels(req, ctx):
+    _, errors = to_plan(llm_plan({"op": "move", "event": "E9"}, {"op": "delete", "event": None}), ctx, req)
+    # deletes are handled before moves, so the delete's error comes first
+    assert errors == [
+        "Unknown event label 'None'. Use only labels from the input.",
+        "Unknown event label 'E9'. Use only labels from the input.",
+    ]
+
+
+def test_bad_day_or_time_format(req, ctx):
+    _, errors = to_plan(
+        llm_plan(
+            {"op": "schedule", "title": "Walk", "day": "Friday"},
+            {"op": "schedule", "title": "Run", "time": "6pm"},
+        ),
+        ctx,
+        req,
+    )
+    assert errors == ["'Walk': day 'Friday' is not YYYY-MM-DD.", "'Run': time '6pm' is not HH:MM."]
+
+
+def test_no_operations_means_no_plan_and_no_errors(req, ctx):
+    assert to_plan(llm_plan(), ctx, req) == (None, [])
 
 
 def test_propose_sends_system_prompt_context_and_request(ctx):
@@ -74,13 +153,83 @@ def test_propose_sends_system_prompt_context_and_request(ctx):
     [messages] = llm.calls
     assert messages[0] == {"role": "system", "content": SYSTEM_PROMPT}
     assert messages[1]["content"].endswith("User request: Move my reading")
-    assert "Free time" in messages[1]["content"]
 
 
 def test_repair_sends_previous_plan_and_errors(ctx):
     llm = ScriptedLLM({"reply": "fixed", "operations": []})
     previous = llm_plan({"op": "delete", "event": "E2"})
-    asyncio.run(propose(llm, ctx, "x", previous=previous, errors=["'Lecture' is a fixed event."]))
+    asyncio.run(propose(llm, ctx, "x", previous=previous, errors=["E2 is [FIXED]."]))
     messages = llm.calls[0]
     assert messages[2]["role"] == "assistant" and '"E2"' in messages[2]["content"]
-    assert messages[3]["content"].startswith("Your plan was rejected:\n- 'Lecture' is a fixed event.")
+    assert messages[3]["content"].startswith("Your plan could not be used:\n- E2 is [FIXED].")
+
+
+# ------------------------------------------------------------------ relaxing the model's own guesses
+
+
+def test_models_guess_of_a_past_morning_is_relaxed_to_later_that_day(req, ctx):
+    # today is Wed, now 14:00: the morning is over. The user didn't ask for the morning.
+    plan, errors = to_plan(
+        llm_plan({"op": "schedule", "task": "T2", "day": "2026-11-25", "part": "morning"}), ctx, req
+    )
+    assert errors == []
+    assert plan.operations[0].start.isoformat() == "2026-11-25T14:00:00+04:00"
+
+
+def test_users_day_is_kept_but_part_is_relaxed(req, ctx):
+    # "gym tomorrow": Thursday is kept, but the model's "morning" gives way (no room before the lecture)
+    op = {
+        "op": "schedule",
+        "task": "T2",
+        "minutes": 60,
+        "day": "2026-11-26",
+        "part": "morning",
+        "keep_day": True,
+    }
+    plan, _ = to_plan(llm_plan(op), ctx, req)
+    assert plan.operations[0].start.isoformat() == "2026-11-26T11:40:00+04:00"
+
+
+def test_users_part_of_day_is_kept_but_day_is_relaxed(base_request):
+    # Friday evening is full; the user asked for "an evening", not for Friday
+    base_request["calendar"]["events"].append(
+        {
+            "id": "77777777-7777-4777-8777-777777777777",
+            "title": "Party",
+            "start": "2026-11-27T17:00:00+04:00",
+            "end": "2026-11-27T22:00:00+04:00",
+            "is_fixed": True,
+        }
+    )
+    req = MessageRequest.model_validate(base_request)
+    op = {
+        "op": "schedule",
+        "task": "T2",
+        "minutes": 60,
+        "day": "2026-11-27",
+        "part": "evening",
+        "keep_part": True,
+    }
+    plan, _ = to_plan(llm_plan(op), build_context(req), req)
+    start = plan.operations[0].start
+    assert start.hour >= 17 and start.date().isoformat() != "2026-11-27"  # an evening, another day
+
+
+def test_nothing_is_relaxed_when_the_user_asked_for_both(req, ctx):
+    op = {
+        "op": "schedule",
+        "task": "T2",
+        "minutes": 60,
+        "day": "2026-11-26",
+        "part": "morning",
+        "keep_day": True,
+        "keep_part": True,
+    }
+    _, errors = to_plan(llm_plan(op), ctx, req)
+    assert errors[0].startswith("No free 60 min for 'Gym' on Thu 26 Nov in the morning.")
+
+
+def test_relaxing_never_breaks_a_deadline(req, ctx):
+    # reading (117 min) must end by Sat 28 Nov 23:59; Sunday is not allowed even when relaxing
+    plan, _ = to_plan(llm_plan({"op": "schedule", "task": "T1", "day": "2026-11-29"}), ctx, req)
+    assert plan.operations[0].end <= req.tasks[0].deadline

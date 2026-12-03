@@ -1,0 +1,121 @@
+"""Router / Extractor: one LLM call that understands a user message.
+
+It decides the intents and pulls out events (things that happened) and facts
+(lasting truths about the user). Like the Planner, the model answers in its
+own simple format (labels, plain dates) and to_result() converts that into
+contract types, dropping anything unusable instead of failing the request.
+"""
+
+from dataclasses import dataclass
+from datetime import date, datetime, time
+from pathlib import Path
+from typing import Literal
+from uuid import UUID
+
+from pydantic import BaseModel
+
+from app.context import RouterContext
+from app.llm import OllamaClient
+from app.schemas import DetectedEvent, Intent
+
+# The examples in prompts/router.md use the year 2030 on purpose: if the model copies an example date,
+# _event() drops it as a future date instead of storing a wrong one.
+PROMPT_VERSION = "router-v3"
+SYSTEM_PROMPT = (Path(__file__).parent / "prompts" / "router.md").read_text(encoding="utf-8")
+
+
+# ------------------------------------------------------------------ the model's format
+
+
+class RouterEvent(BaseModel):
+    task: str | None = None  # "T1"
+    task_words: str
+    outcome: Literal["done", "missed", "partial", "rescheduled"]
+    date: str  # "2026-11-24"
+    note: str | None = None
+
+
+class RouterFact(BaseModel):
+    text: str
+    type: Literal["constraint", "preference", "habit", "goal"]
+    importance: Literal["high", "medium", "low"]
+    expires: str | None = None  # "2026-11-29" for temporary facts
+
+
+class RouterOutput(BaseModel):
+    intents: list[Intent]
+    events: list[RouterEvent]
+    facts: list[RouterFact]
+    reply: str | None = None
+
+
+# ------------------------------------------------------------------ the result the pipeline uses
+
+
+@dataclass(frozen=True)
+class Fact:
+    """A lasting truth about the user, waiting for the Memory Manager (Step 4)."""
+
+    text: str
+    type: str
+    importance: str
+    expires_at: datetime | None
+
+
+@dataclass(frozen=True)
+class RouteResult:
+    intents: list[Intent]
+    events: list[DetectedEvent]
+    facts: list[Fact]
+    reply: str | None
+
+
+async def route(llm: OllamaClient, ctx: RouterContext, message: str) -> RouterOutput:
+    messages = [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "user", "content": f"{ctx.text}\n\nLatest user message: {message}"},
+    ]
+    return await llm.chat_json("router", messages, RouterOutput, temperature=0.1)
+
+
+def to_result(output: RouterOutput, ctx: RouterContext) -> RouteResult:
+    """Convert the model's answer into contract types. Bad items are dropped, not fatal."""
+    intents = list(dict.fromkeys(output.intents)) or ["chitchat"]  # unique, keep order, never empty
+    events = [e for e in (_event(raw, ctx) for raw in output.events) if e is not None]
+    facts = [f for f in (_fact(raw, ctx) for raw in output.facts) if f is not None]
+    # Something that happened is a reflection, even if the model forgot to say so.
+    if events and "reflection" not in intents:
+        intents.append("reflection")
+    # When a plan follows, the Planner writes the reply.
+    reply = None if "schedule_change" in intents else (output.reply or "Got it.")
+    return RouteResult(intents, events, facts, reply)
+
+
+def _event(raw: RouterEvent, ctx: RouterContext) -> DetectedEvent | None:
+    day = _parse_date(raw.date)
+    if day is None or day > ctx.today:  # an event can't have happened in the future
+        return None
+    task_id: UUID | None = ctx.task_ids.get(raw.task or "")
+    return DetectedEvent(
+        task_id=task_id, task_ref=raw.task_words, outcome=raw.outcome, date=day, note=raw.note
+    )
+
+
+def _fact(raw: RouterFact, ctx: RouterContext) -> Fact | None:
+    text = raw.text.strip()
+    if not text:
+        return None
+    expires_at = None
+    if raw.expires:
+        day = _parse_date(raw.expires)
+        if day is None or day < ctx.today:  # unreadable or already expired: keep the fact, drop the expiry
+            day = None
+        expires_at = datetime.combine(day, time.max, ctx.timezone) if day else None
+    return Fact(text, raw.type, raw.importance, expires_at)
+
+
+def _parse_date(value: str) -> date | None:
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        return None

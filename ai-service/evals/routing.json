@@ -1,0 +1,22 @@
+[
+  {"message": "Plan my week, I have an exam on Friday", "intents": ["schedule_change"], "facts": true},
+  {"message": "Move my reading to tomorrow morning", "intents": ["schedule_change"]},
+  {"message": "Can you add a gym session on Saturday?", "intents": ["schedule_change"]},
+  {"message": "Cancel the gym today", "intents": ["schedule_change"]},
+  {"message": "I finished my reading yesterday", "intents": ["reflection"], "event": "done"},
+  {"message": "I skipped the gym today, too much homework", "intents": ["reflection"], "event": "missed"},
+  {"message": "I only did half of chapter 4", "intents": ["reflection"], "event": "partial"},
+  {"message": "I couldn't finish my reading yesterday, move it to Friday", "intents": ["reflection", "schedule_change"], "event": "missed"},
+  {"message": "I missed the gym, I'm always exhausted after work. Put it on the weekend", "intents": ["reflection", "schedule_change"], "event": "missed", "facts": true},
+  {"message": "Why did you put reading at 7 am?", "intents": ["question"]},
+  {"message": "How much free time do I have on Thursday?", "intents": ["question"]},
+  {"message": "That plan starts way too early for me", "intents": ["feedback_on_plan"], "facts": true},
+  {"message": "Looks good, thanks!", "intents": ["feedback_on_plan"]},
+  {"message": "Thanks!", "intents": ["chitchat"], "facts": false},
+  {"message": "Good morning", "intents": ["chitchat"], "facts": false},
+  {"message": "I focus much better in the mornings", "intents": ["chitchat"], "facts": true},
+  {"message": "I have football practice every Tuesday at 18:00", "intents": ["chitchat"], "facts": true, "also_ok": [["schedule_change"]]},
+  {"message": "I'm sick this week, keep things light", "intents": ["schedule_change"], "facts": true},
+  {"message": "My goal is to read 20 pages a day", "intents": ["chitchat"], "facts": true},
+  {"message": "Dünən idmana getmədim, cümə gününə keçir", "intents": ["reflection", "schedule_change"], "event": "missed"}
+]

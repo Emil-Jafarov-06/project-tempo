@@ -32,6 +32,17 @@ CREATE TABLE IF NOT EXISTS ai.llm_calls (
     json_valid  boolean,                -- null for calls that don't return JSON (embeddings)
     tokens      integer
 );
+
+-- Background work waiting to run, e.g. facts for the Memory Manager.
+CREATE TABLE IF NOT EXISTS ai.jobs (
+    id          bigserial PRIMARY KEY,
+    created_at  timestamptz NOT NULL DEFAULT now(),
+    kind        text        NOT NULL,                 -- e.g. memory.ingest
+    payload     jsonb       NOT NULL,
+    status      text        NOT NULL DEFAULT 'queued', -- queued | running | done | failed
+    attempts    integer     NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS jobs_queued ON ai.jobs (created_at) WHERE status = 'queued';
 """
 
 _pool: asyncpg.Pool | None = None

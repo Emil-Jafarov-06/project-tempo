@@ -3,10 +3,11 @@
 Turns a user's chat message into a reply, detected events and, when asked, a
 validated schedule proposal. Called only by the Tempo backend.
 
-**Current stage: Step 2 — Planner + Validator.** With `AI_MODE=live`, schedule requests go
-through the real chain: Context Builder → Planner (Qwen3) → Validator → one repair round.
-Intents and events still come from the keyword mock until the Router arrives in Step 3.
-With `AI_MODE=mock` everything is canned, which the backend can use without a GPU.
+**Current stage: Step 3 — Router.** With `AI_MODE=live`, every message goes through the
+Router (one LLM call: intents, events, facts, reply). Schedule changes then go through
+Context Builder → Planner (model picks what and roughly when) → Scheduler (code picks
+exact times) → Validator → one repair round. Facts are queued in `ai.jobs`
+for the Memory Manager (Step 4). With `AI_MODE=mock` everything is canned, no GPU needed.
 
 ## Run locally
 
@@ -49,6 +50,12 @@ python scripts/eval_planner.py
 It runs the scenarios in `evals/planning.json` and prints PASS/FAIL, the plan and the time for each.
 The target is at least 80% passing.
 
+Measure the Router the same way (target: at least 90% passing):
+
+```
+python scripts/eval_router.py
+```
+
 ## Try it
 
 ```bash
@@ -89,20 +96,23 @@ ruff check . && ruff format --check .
 app/
 ├── main.py       HTTP layer and wiring: endpoints, token check, request IDs, startup/shutdown
 ├── schemas.py    the API contract (request/response models)
-├── pipeline.py   request path in live mode: plan, validate, repair once
-├── context.py    Context Builder: request -> text for the model (labels, local times, free slots)
-├── planner.py    Planner: prompt the model, convert its answer into a contract Plan
-├── prompts/      planner.md (system prompt; version in planner.PROMPT_VERSION)
+├── pipeline.py   request path in live mode: route, queue facts, plan, validate, repair once
+├── router.py     Router: understand a message (intents, events, facts, reply)
+├── jobs.py       background job queue in ai.jobs (facts wait here for the Memory Manager)
+├── context.py    request -> text for the model: Planner context and Router context
+├── planner.py    Planner: the model picks what + day/part of day; converts it into a contract Plan
+├── scheduler.py  SlotFinder: exact free-time placement in code (breaks, events, deadlines, now)
+├── prompts/      planner.md, router.md (versions in PROMPT_VERSION of each module)
 ├── validator.py  hard rules in plain code: overlaps, breaks, fixed events, work hours, deadlines, past
-├── mock.py       keyword intents/events (Step 0); full canned answers in mock mode
+├── mock.py       canned answers in mock mode; keyword fallback if the Router fails
 ├── llm.py        OllamaClient: the only code that calls Ollama (chat_json, embed)
 ├── metrics.py    LLMCall + record_llm_call: saves LLM call numbers to ai.llm_calls
 ├── health.py     readiness checks for Postgres, Qdrant and Ollama
-├── db.py         Postgres connection pool and the `ai` schema
-└── config.py    settings from env (AI_ prefix)
+├── db.py         Postgres connection pool and the `ai` schema (llm_calls, jobs)
+└── config.py     settings from env (AI_ prefix)
 tests/           pytest + fixtures (Ollama is faked or scripted, no Docker needed)
-scripts/         export_openapi.py, try_llm.py, eval_planner.py
-evals/           planning.json: scenarios for eval_planner.py
+scripts/         export_openapi.py, try_llm.py, eval_planner.py, eval_router.py
+evals/           planning.json, routing.json: scenarios for the eval scripts
 docker-compose.yml   ai-service, ollama, qdrant, postgres
 ```
 
@@ -114,6 +124,6 @@ and `pyproject.toml` tells pytest where to find `app`.
 0. ✅ Contract + mock
 1. ✅ Infra: Docker Compose with Ollama, Qdrant, Postgres; LLM client; real health checks
 2. ✅ Planner + Validator
-3. Router / Extractor
+3. ✅ Router / Extractor
 4. Memory: Qdrant, Memory Manager, full Context Builder
 5. Derived facts, summaries, AI quality metrics

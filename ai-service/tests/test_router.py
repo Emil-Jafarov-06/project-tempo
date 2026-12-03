@@ -1,0 +1,111 @@
+import asyncio
+from datetime import date
+
+import pytest
+
+from app.context import build_router_context
+from app.router import SYSTEM_PROMPT, RouterOutput, route, to_result
+from app.schemas import MessageRequest
+from tests.fakes import ScriptedLLM
+
+READING_TASK = "33333333-3333-4333-8333-333333333333"
+
+
+@pytest.fixture
+def ctx(base_request):
+    return build_router_context(MessageRequest.model_validate(base_request))
+
+
+def output(**fields) -> RouterOutput:
+    return RouterOutput.model_validate({"intents": ["chitchat"], "events": [], "facts": [], **fields})
+
+
+def event(**fields) -> dict:
+    return {"task": "T1", "task_words": "my reading", "outcome": "missed", "date": "2026-11-24", **fields}
+
+
+def fact(**fields) -> dict:
+    return {
+        "text": "Feels too tired to study after the gym",
+        "type": "habit",
+        "importance": "medium",
+        **fields,
+    }
+
+
+# ------------------------------------------------------------------ context
+
+
+def test_context_has_date_table_and_task_labels(ctx):
+    assert "Tue 24 Nov = 2026-11-24 (yesterday)" in ctx.text
+    assert "Fri 27 Nov = 2026-11-27" in ctx.text
+    assert "T1  Reading - Chapter 4 (open)" in ctx.text
+    assert "user: Hi" in ctx.text
+    assert str(ctx.task_ids["T1"]) == READING_TASK
+
+
+def test_context_includes_last_plan_reasons(base_request):
+    base_request["last_plan"] = {
+        "plan_id": "55555555-5555-4555-8555-555555555555",
+        "operations": [
+            {
+                "op": "move",
+                "event_id": "22222222-2222-4222-8222-222222222222",
+                "start": "2026-11-27T07:00:00+04:00",
+                "end": "2026-11-27T08:30:00+04:00",
+                "reason": "Mornings are your best time.",
+            }
+        ],
+    }
+    text = build_router_context(MessageRequest.model_validate(base_request)).text
+    assert "- move Fri 27 Nov 07:00: Mornings are your best time." in text
+
+
+# ------------------------------------------------------------------ conversion
+
+
+def test_event_label_becomes_task_id(ctx):
+    result = to_result(output(intents=["reflection"], events=[event()]), ctx)
+    [e] = result.events
+    assert str(e.task_id) == READING_TASK and e.date == date(2026, 11, 24) and e.outcome == "missed"
+
+
+def test_unknown_task_label_keeps_event_without_task(ctx):
+    [e] = to_result(output(events=[event(task="T9", task_words="piano")]), ctx).events
+    assert e.task_id is None and e.task_ref == "piano"
+
+
+def test_future_or_unreadable_event_dates_are_dropped(ctx):
+    events = [event(date="2026-11-27"), event(date="last Tuesday")]
+    assert to_result(output(events=events), ctx).events == []
+
+
+def test_events_imply_reflection(ctx):
+    assert "reflection" in to_result(output(intents=["chitchat"], events=[event()]), ctx).intents
+
+
+def test_fact_with_expiry_lasts_until_end_of_that_day(ctx):
+    [f] = to_result(output(facts=[fact(text="Is sick this week", expires="2026-11-29")]), ctx).facts
+    assert f.expires_at.isoformat().startswith("2026-11-29T23:59:59")
+
+
+def test_fact_with_bad_expiry_is_kept_without_expiry(ctx):
+    [f] = to_result(output(facts=[fact(expires="soon")]), ctx).facts
+    assert f.expires_at is None
+
+
+def test_reply_is_left_to_the_planner_for_schedule_changes(ctx):
+    assert to_result(output(intents=["schedule_change"], reply="Sure!"), ctx).reply is None
+
+
+def test_empty_or_duplicate_intents_are_cleaned(ctx):
+    assert to_result(output(intents=[]), ctx).intents == ["chitchat"]
+    assert to_result(output(intents=["question", "question"], reply="x"), ctx).intents == ["question"]
+
+
+def test_route_sends_prompt_context_and_message(ctx):
+    llm = ScriptedLLM({"intents": ["chitchat"], "events": [], "facts": [], "reply": "Hi!"})
+    asyncio.run(route(llm, ctx, "hello"))
+    [messages] = llm.calls
+    assert messages[0]["content"] == SYSTEM_PROMPT
+    assert messages[1]["content"].endswith("Latest user message: hello")

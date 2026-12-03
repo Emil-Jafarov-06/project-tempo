@@ -111,7 +111,10 @@ def _free_time_lines(req: MessageRequest, tz: ZoneInfo) -> list[str]:
     while day <= last_day:
         slots = _free_slots(day, now, busy, req, tz)
         if slots:
-            lines.append(f"{day:%a %d %b}: " + ", ".join(f"{s:%H:%M}-{e:%H:%M}" for s, e in slots))
+            # The ISO date and today/tomorrow label let the model copy dates instead of calculating them.
+            label = {0: " (today)", 1: " (tomorrow)"}.get((day - now.date()).days, "")
+            times = ", ".join(f"{s:%H:%M}-{e:%H:%M}" for s, e in slots)
+            lines.append(f"{day:%a %d %b} = {day.isoformat()}{label}: {times}")
         day += timedelta(days=1)
     return lines
 
@@ -149,3 +152,52 @@ def _history_lines(req: MessageRequest) -> list[str]:
         missed = ", ".join(f"{m.category} ({m.miss_rate:.0%} missed)" for m in summary.often_missed)
         lines.append(f"- Often missed: {missed}. Prefer shorter blocks at good times.")
     return lines
+
+
+# ------------------------------------------------------------------ router context
+
+
+@dataclass
+class RouterContext:
+    text: str
+    timezone: ZoneInfo
+    today: date
+    task_ids: dict[str, UUID] = field(default_factory=dict)  # "T1" -> task UUID
+
+
+def build_router_context(req: MessageRequest) -> RouterContext:
+    """What the Router needs to understand one message: dates, tasks, recent chat and the last plan.
+
+    Smaller than the Planner's context: the Router classifies and extracts, it doesn't schedule.
+    All tasks are listed (done ones too), because users report on finished tasks.
+    """
+    tz = ZoneInfo(req.profile.timezone)
+    now = req.now.astimezone(tz)
+    today = now.date()
+    tasks = req.tasks[:MAX_TASKS]
+    ctx = RouterContext(text="", timezone=tz, today=today)
+    ctx.task_ids = {f"T{i}": t.id for i, t in enumerate(tasks, 1)}
+
+    # A small date table lets the model turn "yesterday" or "on Friday" into a date without arithmetic.
+    days = [today + timedelta(days=offset) for offset in range(-7, 8)]
+    names = {-1: " (yesterday)", 0: " (today)", 1: " (tomorrow)"}
+    lines = [f"Now: {now:%a %d %b %Y %H:%M} ({req.profile.timezone}).", "", "Dates:"]
+    lines += [f"{d:%a %d %b} = {d.isoformat()}{names.get((d - today).days, '')}" for d in days]
+
+    lines += ["", "Tasks:"]
+    lines += [f"{label}  {t.title} ({t.status})" for label, t in zip(ctx.task_ids, tasks, strict=True)]
+    if not tasks:
+        lines.append("(none)")
+
+    if req.last_plan and req.last_plan.operations:
+        lines += ["", "Last plan proposed to the user (with its reasons):"]
+        for op in req.last_plan.operations:
+            when = f" {op.start.astimezone(tz):%a %d %b %H:%M}" if hasattr(op, "start") else ""
+            lines.append(f"- {op.op}{when}: {op.reason}")
+
+    if req.recent_turns:
+        lines += ["", "Recent conversation:"]
+        lines += [f"{turn.role}: {turn.text}" for turn in req.recent_turns[-6:]]
+
+    ctx.text = "\n".join(lines)
+    return ctx

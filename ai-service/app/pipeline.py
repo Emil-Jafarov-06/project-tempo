@@ -1,18 +1,23 @@
 """Request path for /v1/messages in live mode.
 
-Step 2: the mock still decides intents and events (the Router replaces it in
-Step 3). When the message asks for a schedule change, the real chain runs:
+    Router (1 LLM call) -> intents, events, facts, reply
+      |-- facts  -> job queue (Memory Manager, Step 4)
+      |-- schedule_change? -> Context Builder -> Planner -> Validator (-> one repair) -> plan
 
-    Context Builder -> Planner -> Validator -> (one repair round) -> response
+The user waits for at most two LLM calls in the normal case: the Router,
+and the Planner only when a schedule change was requested.
 """
 
 import logging
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from uuid import UUID
 
-from app.context import build_context
+from app import jobs, planner, router
+from app.context import build_context, build_router_context
 from app.llm import LLMOutputError, OllamaClient
 from app.mock import mock_respond
-from app.planner import PROMPT_VERSION, LLMPlan, propose, to_plan
+from app.router import Fact, RouteResult
 from app.schemas import MessageRequest, MessageResponse, Plan
 from app.validator import validate
 
@@ -23,29 +28,80 @@ FAILED_REPLY = (
     "Could you free up some time or relax a deadline?"
 )
 
+# How facts are saved. main.py uses jobs.enqueue_facts; tests pass a fake.
+SaveFacts = Callable[[UUID, list[Fact]], Awaitable[None]]
+
 
 @dataclass(frozen=True)
 class PlanResult:
     plan: Plan | None
     reply: str
     error: str | None  # set when no plan is returned; goes to plan_error
+    rejections: tuple[str, ...] = ()  # last validation errors, for logs and evals (never sent to the user)
+
+
+async def respond(
+    req: MessageRequest,
+    request_id: str,
+    llm: OllamaClient,
+    chat_model: str,
+    save_facts: SaveFacts = jobs.enqueue_facts,
+) -> MessageResponse:
+    understood = await understand(req, llm)
+    # Saved before planning, so facts aren't lost if the Planner call fails.
+    if understood.facts:
+        await save_facts(req.user_id, understood.facts)
+
+    response = MessageResponse(
+        request_id=request_id,
+        intents=understood.intents,
+        reply=understood.reply or "",
+        events=understood.events,
+        model_version=f"{chat_model}+{router.PROMPT_VERSION}",
+    )
+    # Chat, questions and reflections end here after a single LLM call.
+    if "schedule_change" not in understood.intents:
+        return response
+
+    result = await make_plan(req, llm)
+    return response.model_copy(
+        update={
+            "plan": result.plan,
+            "plan_error": result.error,
+            "reply": result.reply,
+            "model_version": f"{chat_model}+{router.PROMPT_VERSION}+{planner.PROMPT_VERSION}",
+        }
+    )
+
+
+async def understand(req: MessageRequest, llm: OllamaClient) -> RouteResult:
+    """Run the Router, retrying once on unusable JSON, then falling back to keyword matching."""
+    ctx = build_router_context(req)
+    for _ in (1, 2):
+        try:
+            return router.to_result(await router.route(llm, ctx, req.message), ctx)
+        except LLMOutputError:
+            continue
+    log.warning("router failed twice, falling back to keywords")
+    fallback = mock_respond(req, request_id="-")
+    return RouteResult(fallback.intents, fallback.events, facts=[], reply=fallback.reply)
 
 
 async def make_plan(req: MessageRequest, llm: OllamaClient) -> PlanResult:
     """Propose, validate, and repair once. Never returns a plan that failed validation."""
     ctx = build_context(req)
-    proposal: LLMPlan | None = None
+    proposal: planner.LLMPlan | None = None
     errors: list[str] = []
 
     for attempt in (1, 2):
         try:
-            proposal = await propose(llm, ctx, req.message, previous=proposal, errors=errors)
+            proposal = await planner.propose(llm, ctx, req.message, previous=proposal, errors=errors)
         except LLMOutputError:
             # Unusable JSON: the second attempt starts fresh instead of repairing.
             proposal, errors = None, ["The previous answer was not valid JSON for the plan format."]
             continue
 
-        plan, errors = to_plan(proposal, ctx)
+        plan, errors = planner.to_plan(proposal, ctx, req)
         if plan is None and not errors:  # the model chose to change nothing, and explained why
             return PlanResult(None, proposal.reply, proposal.reply)
         if plan is not None:
@@ -57,24 +113,4 @@ async def make_plan(req: MessageRequest, llm: OllamaClient) -> PlanResult:
 
     # Picked up by monitoring ("Scheduling errors" alert). Only a count is logged, never user text.
     log.warning("scheduling_failed after repair: %d error(s)", len(errors))
-    return PlanResult(None, FAILED_REPLY, FAILED_REPLY)
-
-
-async def respond(
-    req: MessageRequest, request_id: str, llm: OllamaClient, chat_model: str
-) -> MessageResponse:
-    """Build the full response: mock intents/events now, real plan when one is requested."""
-    response = mock_respond(req, request_id)
-    if "schedule_change" not in response.intents:
-        return response
-
-    result = await make_plan(req, llm)
-    prefix = "Thanks for telling me. " if "reflection" in response.intents else ""
-    return response.model_copy(
-        update={
-            "plan": result.plan,
-            "plan_error": result.error,
-            "reply": prefix + result.reply,
-            "model_version": f"{chat_model}+{PROMPT_VERSION}",
-        }
-    )
+    return PlanResult(None, FAILED_REPLY, FAILED_REPLY, rejections=tuple(errors))

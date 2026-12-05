@@ -54,3 +54,15 @@ def test_times_are_shown_in_the_users_timezone(base_request):
         "Thu 26 Nov 10:00-11:30  Algorithms lecture"
         in build_context(MessageRequest.model_validate(base_request)).text
     )
+
+
+def test_memories_section_when_given(req):
+    from uuid import uuid4
+
+    from app.memories import Memory
+
+    remembered = [Memory(uuid4(), req.user_id, "Tired after the gym", "habit", "medium", "active")]
+    text = build_context(req, remembered).text
+    assert "What you know about this user (from earlier conversations):" in text
+    assert "- Tired after the gym (habit)" in text
+    assert "What you know" not in build_context(req).text

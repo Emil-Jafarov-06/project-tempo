@@ -76,7 +76,7 @@ def test_reschedule_message_uses_router_then_planner(req):
     assert response.events[0].outcome == "missed" and response.events[0].note == "tired after gym"
     assert response.plan.operations[0].op == "move"
     assert response.reply == "Moved it to Friday morning."
-    assert response.model_version == "qwen3:8b+router-v3+planner-v4"
+    assert response.model_version == "qwen3:8b+router-v3+planner-v5"
     [(user_id, facts)] = store.saved
     assert facts[0].text == "Feels too tired to study right after the gym"
     assert len(llm.calls) == 2  # exactly two LLM calls: router + planner
@@ -140,3 +140,24 @@ def test_bad_json_is_retried_from_scratch(req):
 def test_planner_outage_propagates(req):
     with pytest.raises(LLMError):
         run(make_plan(req, ScriptedLLM(LLMError("ollama down"))))
+
+
+def test_recalled_memories_reach_the_planner_prompt(req, monkeypatch):
+    from uuid import uuid4
+
+    from app import pipeline
+    from app.memories import Memory
+
+    async def fake_recall(user_id, text, llm, vectors):
+        return [Memory(uuid4(), user_id, "Tired after the gym", "habit", "medium", "active")]
+
+    monkeypatch.setattr(pipeline, "recall", fake_recall)
+    llm = ScriptedLLM(GOOD_PLAN)
+    run(make_plan(req, llm, vectors=object()))
+    assert "- Tired after the gym (habit)" in llm.calls[0][1]["content"]
+
+
+def test_no_vector_store_means_no_recall(req):
+    llm = ScriptedLLM(GOOD_PLAN)
+    run(make_plan(req, llm))  # vectors=None: memory is skipped, planning still works
+    assert "What you know" not in llm.calls[0][1]["content"]

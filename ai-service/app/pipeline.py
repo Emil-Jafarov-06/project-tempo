@@ -1,8 +1,9 @@
 """Request path for /v1/messages in live mode.
 
     Router (1 LLM call) -> intents, events, facts, reply
-      |-- facts  -> job queue (Memory Manager, Step 4)
-      |-- schedule_change? -> Context Builder -> Planner -> Validator (-> one repair) -> plan
+      |-- facts  -> job queue (processed later by the Memory Manager in the worker)
+      |-- schedule_change? -> recall memories -> Context Builder -> Planner -> Validator
+                              (-> one repair) -> plan
 
 The user waits for at most two LLM calls in the normal case: the Router,
 and the Planner only when a schedule change was requested.
@@ -16,10 +17,12 @@ from uuid import UUID
 from app import jobs, planner, router
 from app.context import build_context, build_router_context
 from app.llm import LLMOutputError, OllamaClient
+from app.memory_access import recall
 from app.mock import mock_respond
 from app.router import Fact, RouteResult
 from app.schemas import MessageRequest, MessageResponse, Plan
 from app.validator import validate
+from app.vectors import QdrantStore
 
 log = logging.getLogger("ai.pipeline")
 
@@ -46,6 +49,7 @@ async def respond(
     llm: OllamaClient,
     chat_model: str,
     save_facts: SaveFacts = jobs.enqueue_facts,
+    vectors: QdrantStore | None = None,
 ) -> MessageResponse:
     understood = await understand(req, llm)
     # Saved before planning, so facts aren't lost if the Planner call fails.
@@ -63,7 +67,7 @@ async def respond(
     if "schedule_change" not in understood.intents:
         return response
 
-    result = await make_plan(req, llm)
+    result = await make_plan(req, llm, vectors)
     return response.model_copy(
         update={
             "plan": result.plan,
@@ -87,9 +91,10 @@ async def understand(req: MessageRequest, llm: OllamaClient) -> RouteResult:
     return RouteResult(fallback.intents, fallback.events, facts=[], reply=fallback.reply)
 
 
-async def make_plan(req: MessageRequest, llm: OllamaClient) -> PlanResult:
+async def make_plan(req: MessageRequest, llm: OllamaClient, vectors: QdrantStore | None = None) -> PlanResult:
     """Propose, validate, and repair once. Never returns a plan that failed validation."""
-    ctx = build_context(req)
+    remembered = await recall(req.user_id, req.message, llm, vectors) if vectors else []
+    ctx = build_context(req, remembered)
     proposal: planner.LLMPlan | None = None
     errors: list[str] = []
 

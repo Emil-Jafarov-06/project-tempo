@@ -66,3 +66,21 @@ def test_claim_parses_the_jsonb_payload(monkeypatch):
 def test_claim_with_empty_queue_or_no_database():
     assert db._pool is None
     assert run(jobs.claim()) is None
+
+
+def test_consistency_check(monkeypatch):
+    from app import memories
+
+    class Vectors:
+        def __init__(self, n):
+            self.n = n
+
+        async def count(self):
+            return self.n
+
+    async def three():
+        return 3
+
+    monkeypatch.setattr(memories, "count", three)
+    assert run(worker.check_consistency(Vectors(3))) is True
+    assert run(worker.check_consistency(Vectors(2))) is False

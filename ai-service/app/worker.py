@@ -4,7 +4,8 @@ Run:  python -m app.worker      (docker compose runs it as the ai-worker service
 
 The user never waits for this. A failed job is retried up to jobs.MAX_ATTEMPTS
 times, then marked failed. Every few minutes the worker also expires memories
-whose expires_at has passed ("sick this week" stops affecting plans).
+whose expires_at has passed ("sick this week" stops affecting plans), and every
+hour it checks that PostgreSQL and Qdrant hold the same number of memories.
 """
 
 import asyncio
@@ -24,8 +25,8 @@ log = logging.getLogger("ai.worker")
 
 POLL_SECONDS = 2  # how long to wait when the queue is empty
 EXPIRE_EVERY_SECONDS = 300
+CONSISTENCY_EVERY_SECONDS = 3600
 RETRYABLE = (LLMError, VectorStoreError, MemoryStoreError)
-
 Handler = Callable[[dict, int], Awaitable[str]]
 
 
@@ -57,10 +58,27 @@ async def expire_memories(vectors: QdrantStore) -> int:
     return len(expired or [])
 
 
+async def check_consistency(vectors: QdrantStore) -> bool:
+    """Every memory row should have exactly one vector. A mismatch feeds the "Memory consistency" alert."""
+    rows = await memories.count()
+    try:
+        points = await vectors.count()
+    except VectorStoreError as exc:
+        log.warning("consistency check skipped: %s", exc)
+        return True
+    if rows is not None and rows != points:
+        log.warning("memory_consistency mismatch: %d rows in postgres, %d points in qdrant", rows, points)
+        return False
+    return True
+
+
 async def run(handlers: dict[str, Handler], vectors: QdrantStore, stop: asyncio.Event) -> None:
     """Main loop: take a job, process it, repeat. Sleeps briefly when there's nothing to do."""
-    next_expiry = 0.0
+    next_expiry = next_check = 0.0
     while not stop.is_set():
+        if time.monotonic() >= next_check:
+            await check_consistency(vectors)
+            next_check = time.monotonic() + CONSISTENCY_EVERY_SECONDS
         if time.monotonic() >= next_expiry:
             count = await expire_memories(vectors)
             if count:

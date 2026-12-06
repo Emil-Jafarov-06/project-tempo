@@ -21,6 +21,7 @@ from app.config import Settings, get_settings
 from app.llm import LLMError, OllamaClient
 from app.mock import mock_respond
 from app.schemas import MessageRequest, MessageResponse
+from app.vectors import QdrantStore, VectorStoreError
 
 settings = get_settings()
 logging.basicConfig(level=settings.log_level, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -39,7 +40,15 @@ async def lifespan(app: FastAPI):
         context_tokens=settings.llm_context_tokens,
         recorder=metrics.record_llm_call,
     )
+    app.state.vectors = QdrantStore(
+        settings.qdrant_url, settings.qdrant_collection, settings.embed_dimensions
+    )
+    try:
+        await app.state.vectors.ensure_collection()
+    except VectorStoreError as exc:  # like Postgres: start anyway, /health/ready reports it
+        log.warning("qdrant unavailable at startup: %s", exc)
     yield
+    await app.state.vectors.close()
     await app.state.llm.close()
     await db.close()
 

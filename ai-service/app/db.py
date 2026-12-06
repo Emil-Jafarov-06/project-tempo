@@ -43,6 +43,22 @@ CREATE TABLE IF NOT EXISTS ai.jobs (
     attempts    integer     NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS jobs_queued ON ai.jobs (created_at) WHERE status = 'queued';
+
+-- What Tempo knows about each user. Source of truth; Qdrant only holds a vector per row (same id).
+CREATE TABLE IF NOT EXISTS ai.memories (
+    id              uuid        PRIMARY KEY,
+    user_id         uuid        NOT NULL,
+    text            text        NOT NULL,
+    type            text        NOT NULL,                  -- constraint | preference | habit | goal
+    importance      text        NOT NULL,                  -- high | medium | low
+    status          text        NOT NULL,                  -- candidate | active | expired | archived
+    evidence_count  integer     NOT NULL DEFAULT 1,
+    source          text        NOT NULL DEFAULT 'user',   -- user | derived
+    expires_at      timestamptz,
+    created_at      timestamptz NOT NULL DEFAULT now(),
+    updated_at      timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS memories_by_user ON ai.memories (user_id, status);
 """
 
 _pool: asyncpg.Pool | None = None
@@ -80,6 +96,18 @@ async def execute(query: str, *args) -> bool:
     except DB_ERRORS as exc:
         log.warning("query failed: %s", type(exc).__name__)
         return False
+
+
+async def fetch(query: str, *args) -> list[dict] | None:
+    """Run a query and return its rows as dicts. None means the database is unavailable (not "no rows")."""
+    if _pool is None:
+        return None
+    try:
+        async with _pool.acquire() as conn:
+            return [dict(row) for row in await conn.fetch(query, *args)]
+    except DB_ERRORS as exc:
+        log.warning("query failed: %s", type(exc).__name__)
+        return None
 
 
 async def ping() -> bool:

@@ -1,0 +1,119 @@
+/**
+ * Core domain types aligned 1:1 with ai-service/app/schemas.py and the Django backend.
+ * Keep snake_case field names to match JSON payloads across all three services.
+ */
+
+export type Intent =
+  | "schedule_change"
+  | "reflection"
+  | "feedback_on_plan"
+  | "question"
+  | "chitchat";
+
+export type TaskPriority = "low" | "medium" | "high";
+export type TaskStatus = "open" | "in_progress" | "done";
+export type EventOutcome = "done" | "missed" | "partial" | "rescheduled";
+
+export interface WorkHours {
+  start: string; // HH:MM
+  end: string; // HH:MM
+}
+
+export interface Profile {
+  timezone: string; // IANA name, e.g. "Asia/Baku"
+  language: string;
+  work_hours: WorkHours;
+  break_minutes: number;
+  goals: string[];
+}
+
+export interface CalendarEvent {
+  id: string;
+  task_id: string | null;
+  title: string;
+  start: string; // ISO-8601 tz-aware datetime
+  end: string; // ISO-8601 tz-aware datetime
+  is_fixed: boolean;
+}
+
+export interface Task {
+  id: string;
+  title: string;
+  category: string;
+  priority: TaskPriority;
+  deadline: string | null;
+  est_minutes: number;
+  status: TaskStatus;
+}
+
+export interface CreateOp {
+  op: "create";
+  task_id: string | null;
+  title: string;
+  start: string;
+  end: string;
+  reason: string;
+}
+
+export interface MoveOp {
+  op: "move";
+  event_id: string;
+  start: string;
+  end: string;
+  reason: string;
+}
+
+export interface ResizeOp {
+  op: "resize";
+  event_id: string;
+  start: string;
+  end: string;
+  reason: string;
+}
+
+export interface DeleteOp {
+  op: "delete";
+  event_id: string;
+  reason: string;
+}
+
+export type PlanOperation = CreateOp | MoveOp | ResizeOp | DeleteOp;
+
+export interface Plan {
+  operations: PlanOperation[];
+}
+
+export interface DetectedEvent {
+  task_id: string | null;
+  task_ref: string;
+  outcome: EventOutcome;
+  date: string; // YYYY-MM-DD
+  note: string | null;
+}
+
+export interface TimeSlot {
+  weekday: string;
+  hours: string;
+  completion_rate: number;
+}
+
+export interface OftenMissed {
+  category: string;
+  miss_rate: number;
+}
+
+export interface AnalyzerSummary {
+  period_end: string;
+  sample_size: number;
+  best_slots: TimeSlot[];
+  worst_slots: TimeSlot[];
+  duration_factor: Record<string, number>;
+  often_missed: OftenMissed[];
+}
+
+export interface HealthResponse {
+  status: "ok" | "degraded";
+  service: string;
+  database: string;
+  ai_service: string;
+}

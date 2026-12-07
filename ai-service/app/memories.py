@@ -35,9 +35,10 @@ UPDATABLE = {"text", "type", "importance", "status", "evidence_count", "expires_
 
 
 async def insert(memory: Memory) -> bool:
+    """Insert one memory. Inserting the same id twice is a no-op, so a retried job can't create duplicates."""
     return await db.execute(
         "INSERT INTO ai.memories (id, user_id, text, type, importance, status, evidence_count, source,"
-        " expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+        " expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT (id) DO NOTHING",
         memory.id,
         memory.user_id,
         memory.text,
@@ -85,6 +86,16 @@ async def delete(memory_id: UUID, user_id: UUID) -> bool:
 
 async def delete_for_user(user_id: UUID) -> bool:
     return await db.execute("DELETE FROM ai.memories WHERE user_id = $1", user_id)
+
+
+async def expire_due() -> list[UUID] | None:
+    """Mark live memories whose expires_at has passed as expired. Returns their ids."""
+    rows = await db.fetch(
+        "UPDATE ai.memories SET status = 'expired', updated_at = now()"
+        " WHERE status = ANY($1::text[]) AND expires_at < now() RETURNING id",
+        list(LIVE),
+    )
+    return None if rows is None else [row["id"] for row in rows]
 
 
 async def count() -> int | None:

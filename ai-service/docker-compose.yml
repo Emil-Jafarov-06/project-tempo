@@ -29,6 +29,24 @@ services:
       ollama:
         condition: service_started
 
+  ai-worker:
+    build: .
+    command: ["python", "-m", "app.worker"]   # same image as ai-service, different process
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      AI_OLLAMA_URL: http://ollama:11434
+      AI_QDRANT_URL: http://qdrant:6333
+      AI_DATABASE_URL: postgresql://tempo:tempo@postgres:5432/tempo
+    depends_on:
+      postgres:
+        condition: service_healthy
+      qdrant:
+        condition: service_started
+      ollama:
+        condition: service_started
+
   ollama:
     image: ollama/ollama
     ports:

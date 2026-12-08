@@ -178,3 +178,21 @@ class MessageResponse(Model):
     plan: Plan | None = None  # null when no schedule change was asked for
     plan_error: str | None = None  # friendly message when no valid plan could be made
     model_version: str
+
+
+# ------------------------------------------------------------------ memories (GET /v1/users/{id}/memories)
+
+
+class MemoryOut(Model):
+    """One thing Tempo has learned about a user, as shown to the backend."""
+
+    id: UUID
+    text: str
+    type: Literal["constraint", "preference", "habit", "goal"]
+    importance: Literal["high", "medium", "low"]
+    status: Literal["candidate", "active", "expired", "archived"]
+    evidence_count: int
+    source: Literal["user", "derived"]
+    expires_at: AwareDatetime | None = None
+    created_at: AwareDatetime
+    updated_at: AwareDatetime

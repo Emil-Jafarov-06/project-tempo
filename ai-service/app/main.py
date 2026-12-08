@@ -12,15 +12,18 @@ import secrets
 import time
 import uuid
 from contextlib import asynccontextmanager
+from uuid import UUID
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 
-from app import db, health, metrics, pipeline
+from app import db, health, memory_access, metrics, pipeline
 from app.config import Settings, get_settings
 from app.llm import LLMError, OllamaClient
+from app.memory_access import MemoryUnavailable
 from app.mock import mock_respond
-from app.schemas import MessageRequest, MessageResponse
+from app.schemas import MemoryOut, MessageRequest, MessageResponse
+from app.vectors import QdrantStore, VectorStoreError
 
 settings = get_settings()
 logging.basicConfig(level=settings.log_level, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -39,7 +42,15 @@ async def lifespan(app: FastAPI):
         context_tokens=settings.llm_context_tokens,
         recorder=metrics.record_llm_call,
     )
+    app.state.vectors = QdrantStore(
+        settings.qdrant_url, settings.qdrant_collection, settings.embed_dimensions
+    )
+    try:
+        await app.state.vectors.ensure_collection()
+    except VectorStoreError as exc:  # like Postgres: start anyway, /health/ready reports it
+        log.warning("qdrant unavailable at startup: %s", exc)
     yield
+    await app.state.vectors.close()
     await app.state.llm.close()
     await db.close()
 
@@ -103,7 +114,44 @@ async def post_message(body: MessageRequest, request: Request) -> MessageRespons
     if settings.mode == "mock":
         return mock_respond(body, request_id)
     try:
-        return await pipeline.respond(body, request_id, request.app.state.llm, settings.chat_model)
+        return await pipeline.respond(
+            body, request_id, request.app.state.llm, settings.chat_model, vectors=request.app.state.vectors
+        )
     except LLMError as exc:
         log.error("request_id=%s ai unavailable: %s", request_id, exc)
         raise HTTPException(status_code=503, detail="AI temporarily unavailable") from exc
+
+
+# ------------------------------------------------------------------ memories
+
+
+@app.get("/v1/users/{user_id}/memories", response_model=list[MemoryOut], dependencies=[Depends(check_token)])
+async def get_memories(user_id: UUID, include_inactive: bool = False) -> list[MemoryOut]:
+    """What Tempo has learned about a user. By default only candidate and active memories."""
+    try:
+        found = await memory_access.list_memories(user_id, include_inactive)
+    except MemoryUnavailable as exc:
+        raise HTTPException(status_code=503, detail="memory temporarily unavailable") from exc
+    return [MemoryOut.model_validate(m, from_attributes=True) for m in found]
+
+
+@app.delete("/v1/users/{user_id}/memories/{memory_id}", status_code=204, dependencies=[Depends(check_token)])
+async def delete_memory(user_id: UUID, memory_id: UUID, request: Request) -> Response:
+    """The user removed one memory ("that's not true anymore")."""
+    try:
+        found = await memory_access.forget_memory(user_id, memory_id, request.app.state.vectors)
+    except MemoryUnavailable as exc:
+        raise HTTPException(status_code=503, detail="memory temporarily unavailable") from exc
+    if not found:
+        raise HTTPException(status_code=404, detail="memory not found")
+    return Response(status_code=204)
+
+
+@app.delete("/v1/users/{user_id}", status_code=204, dependencies=[Depends(check_token)])
+async def delete_user(user_id: UUID, request: Request) -> Response:
+    """The account was deleted: remove every memory, vector and queued fact of this user."""
+    try:
+        await memory_access.forget_user(user_id, request.app.state.vectors)
+    except MemoryUnavailable as exc:
+        raise HTTPException(status_code=503, detail="memory temporarily unavailable") from exc
+    return Response(status_code=204)

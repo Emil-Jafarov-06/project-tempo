@@ -30,6 +30,8 @@ Rules:
 Following the request:
 - What the user asks for comes first. If they name a day ("tomorrow", "Friday") or part of the day
   ("in the evening"), use exactly that. The free time list marks today and tomorrow.
+- Respect "What you know about this user": treat constraints as rules (never schedule over them) and
+  preferences like the user's own wishes, unless today's request says otherwise.
 - Only when the user gives no time preference, use their history: high-priority and hard tasks go in
   their best times; avoid their worst times.
 - Use the length shown in "needs N min". If a task needs more than 120 min, schedule it as several blocks

@@ -21,6 +21,8 @@ class Settings(BaseSettings):
 
     chat_model: str = "qwen3:8b"
     embed_model: str = "bge-m3"
+    embed_dimensions: int = 1024  # bge-m3 vectors have 1024 numbers
+    qdrant_collection: str = "memories"
     llm_timeout_seconds: float = 60
     llm_context_tokens: int = 8192  # Ollama's default (4096) is too small for the Planner prompt
 

@@ -14,6 +14,7 @@ from datetime import date, datetime, timedelta
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
+from app.memories import Memory
 from app.schemas import MessageRequest, Task
 
 MAX_TASKS = 20  # keeps the prompt within the context budget; most urgent tasks first
@@ -27,7 +28,7 @@ class PlannerContext:
     task_ids: dict[str, UUID] = field(default_factory=dict)  # "T1" -> task UUID
 
 
-def build_context(req: MessageRequest) -> PlannerContext:
+def build_context(req: MessageRequest, memories: list[Memory] | None = None) -> PlannerContext:
     tz = ZoneInfo(req.profile.timezone)
     now = req.now.astimezone(tz)
     events = sorted(req.calendar.events, key=lambda e: e.start)
@@ -64,6 +65,10 @@ def build_context(req: MessageRequest) -> PlannerContext:
 
     lines += ["", "Free time (events and breaks already removed):"]
     lines += _free_time_lines(req, tz) or ["(none left this week)"]
+
+    if memories:
+        lines += ["", "What you know about this user (from earlier conversations):"]
+        lines += [f"- {m.text} ({m.type})" for m in memories]
 
     history = _history_lines(req)
     if history:

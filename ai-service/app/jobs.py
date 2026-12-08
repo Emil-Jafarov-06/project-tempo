@@ -1,14 +1,15 @@
 """Background job queue stored in ai.jobs.
 
-Step 3 only adds jobs: each fact the Router extracts becomes a
-"memory.ingest" job. Step 4 adds the worker that processes them with the
-Memory Manager. Using a Postgres table (not an in-memory list) means queued
+The request path adds jobs: each fact the Router extracts becomes a
+"memory.ingest" job. The worker (worker.py) claims and processes them with
+the Memory Manager. Using a Postgres table (not an in-memory list) means queued
 work survives restarts.
 """
 
 # Facts are processed in the background (Step 4 worker) so the user never waits for memory housekeeping.
 import json
 import logging
+from dataclasses import dataclass
 from uuid import UUID
 
 from app import db
@@ -39,3 +40,41 @@ async def enqueue_facts(user_id: UUID, facts: list[Fact]) -> None:
         saved += await enqueue(MEMORY_INGEST, payload)
     if saved < len(facts):
         log.warning("queued %d of %d facts (database unavailable?)", saved, len(facts))
+
+
+# ------------------------------------------------------------------ worker side
+
+MAX_ATTEMPTS = 3
+
+
+@dataclass(frozen=True)
+class Job:
+    id: int
+    kind: str
+    payload: dict
+    attempts: int  # including the current one
+
+
+async def claim() -> Job | None:
+    """Take the oldest queued job and mark it running. SKIP LOCKED lets several workers run safely."""
+    rows = await db.fetch(
+        "UPDATE ai.jobs SET status = 'running', attempts = attempts + 1"
+        " WHERE id = (SELECT id FROM ai.jobs WHERE status = 'queued'"
+        "             ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1)"
+        " RETURNING id, kind, payload, attempts"
+    )
+    if not rows:
+        return None
+    row = rows[0]
+    return Job(row["id"], row["kind"], json.loads(row["payload"]), row["attempts"])
+
+
+async def finish(job: Job) -> None:
+    await db.execute("UPDATE ai.jobs SET status = 'done' WHERE id = $1", job.id)
+
+
+async def fail(job: Job) -> str:
+    """Put the job back in the queue, or give up after MAX_ATTEMPTS. Returns the new status."""
+    status = "queued" if job.attempts < MAX_ATTEMPTS else "failed"
+    await db.execute("UPDATE ai.jobs SET status = $2 WHERE id = $1", job.id, status)
+    return status

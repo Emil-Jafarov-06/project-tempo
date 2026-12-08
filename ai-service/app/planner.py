@@ -17,7 +17,7 @@ from app.llm import OllamaClient
 from app.scheduler import Part, SlotFinder
 from app.schemas import CreateOp, DeleteOp, MessageRequest, MoveOp, Operation, Plan
 
-PROMPT_VERSION = "planner-v4"  # bump when prompts/planner.md changes, never edit an old version silently
+PROMPT_VERSION = "planner-v5"
 SYSTEM_PROMPT = (Path(__file__).parent / "prompts" / "planner.md").read_text(encoding="utf-8")
 DEFAULT_MINUTES = 60
 

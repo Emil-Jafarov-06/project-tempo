@@ -13,6 +13,7 @@ export type Intent =
 export type TaskPriority = "low" | "medium" | "high";
 export type TaskStatus = "open" | "in_progress" | "done";
 export type EventOutcome = "done" | "missed" | "partial" | "rescheduled";
+export type EventRecurrence = "none" | "weekly";
 
 export interface WorkHours {
   start: string; // HH:MM
@@ -34,6 +35,8 @@ export interface CalendarEvent {
   start: string; // ISO-8601 tz-aware datetime
   end: string; // ISO-8601 tz-aware datetime
   is_fixed: boolean;
+  recurrence?: EventRecurrence;
+  recurrence_until?: string | null; // YYYY-MM-DD inclusive
 }
 
 export interface Task {
@@ -138,6 +141,29 @@ export interface ChangePasswordPayload {
   current_password: string;
   new_password: string;
 }
+
+export interface TaskCreatePayload {
+  title: string;
+  category?: string;
+  priority?: TaskPriority;
+  deadline?: string | null;
+  est_minutes: number;
+  status?: TaskStatus;
+}
+
+export type TaskUpdatePayload = Partial<TaskCreatePayload>;
+
+export interface CalendarEventCreatePayload {
+  task_id?: string | null;
+  title: string;
+  start: string;
+  end: string;
+  is_fixed?: boolean;
+  recurrence?: EventRecurrence;
+  recurrence_until?: string | null;
+}
+
+export type CalendarEventUpdatePayload = Partial<CalendarEventCreatePayload>;
 
 export interface AuthTokens {
   access: string;

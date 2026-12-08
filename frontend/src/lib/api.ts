@@ -2,6 +2,9 @@ import type {
   AccountUpdatePayload,
   AuthMeResponse,
   AuthTokens,
+  CalendarEvent,
+  CalendarEventCreatePayload,
+  CalendarEventUpdatePayload,
   ChangePasswordPayload,
   HealthResponse,
   LoginPayload,
@@ -9,6 +12,9 @@ import type {
   ProfileUpdatePayload,
   RegisterPayload,
   RegisterResponse,
+  Task,
+  TaskCreatePayload,
+  TaskUpdatePayload,
   User,
 } from "@/types/tempo";
 
@@ -222,4 +228,64 @@ export function removeAvatar(): Promise<User> {
     },
     { auth: true }
   );
+}
+
+// ------------------------------------------------------------------ Tasks
+
+export function listTasks(status?: string): Promise<Task[]> {
+  const query = status ? `?status=${encodeURIComponent(status)}` : "";
+  return apiFetch<Task[]>(`/api/tasks/${query}`, {}, { auth: true });
+}
+
+export function createTask(payload: TaskCreatePayload): Promise<Task> {
+  return apiFetch<Task>(
+    "/api/tasks/",
+    { method: "POST", body: JSON.stringify(payload) },
+    { auth: true }
+  );
+}
+
+export function updateTask(id: string, payload: TaskUpdatePayload): Promise<Task> {
+  return apiFetch<Task>(
+    `/api/tasks/${id}/`,
+    { method: "PATCH", body: JSON.stringify(payload) },
+    { auth: true }
+  );
+}
+
+export function deleteTask(id: string): Promise<void> {
+  return apiFetch<void>(`/api/tasks/${id}/`, { method: "DELETE" }, { auth: true });
+}
+
+// ------------------------------------------------------------------ Calendar Events
+
+export function listCalendarEvents(weekStart: string): Promise<CalendarEvent[]> {
+  return apiFetch<CalendarEvent[]>(
+    `/api/calendar/events/?week_start=${encodeURIComponent(weekStart)}`,
+    {},
+    { auth: true }
+  );
+}
+
+export function createCalendarEvent(payload: CalendarEventCreatePayload): Promise<CalendarEvent> {
+  return apiFetch<CalendarEvent>(
+    "/api/calendar/events/",
+    { method: "POST", body: JSON.stringify(payload) },
+    { auth: true }
+  );
+}
+
+export function updateCalendarEvent(
+  id: string,
+  payload: CalendarEventUpdatePayload
+): Promise<CalendarEvent> {
+  return apiFetch<CalendarEvent>(
+    `/api/calendar/events/${id}/`,
+    { method: "PATCH", body: JSON.stringify(payload) },
+    { auth: true }
+  );
+}
+
+export function deleteCalendarEvent(id: string): Promise<void> {
+  return apiFetch<void>(`/api/calendar/events/${id}/`, { method: "DELETE" }, { auth: true });
 }

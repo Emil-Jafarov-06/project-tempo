@@ -117,3 +117,52 @@ export interface HealthResponse {
   database: string;
   ai_service: string;
 }
+
+export interface User {
+  id: string;
+  email: string;
+  name: string;
+  avatar_url: string | null;
+  ui_language: string;
+  theme: string;
+  created_at: string;
+}
+
+export interface AccountUpdatePayload {
+  name?: string;
+  ui_language?: string;
+  theme?: string;
+}
+
+export interface ChangePasswordPayload {
+  current_password: string;
+  new_password: string;
+}
+
+export interface AuthTokens {
+  access: string;
+  refresh: string;
+}
+
+export interface AuthMeResponse {
+  user: User;
+  profile: Profile;
+}
+
+export interface RegisterResponse extends AuthMeResponse {
+  tokens: AuthTokens;
+}
+
+export interface RegisterPayload {
+  email: string;
+  password: string;
+  name?: string;
+  timezone?: string;
+}
+
+export interface LoginPayload {
+  email: string;
+  password: string;
+}
+
+export type ProfileUpdatePayload = Partial<Profile>;

@@ -17,6 +17,7 @@ venv/
 .mypy_cache/
 staticfiles/
 media/
+db.sqlite3
 
 # Environment and secrets
 .env

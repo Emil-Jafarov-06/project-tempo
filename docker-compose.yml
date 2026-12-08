@@ -1,0 +1,73 @@
+# Fullstack local development stack for Project Tempo.
+#
+# Default (mock AI, no GPU required):
+#   docker compose up -d --build
+#
+# Services:
+#   - Frontend (Next.js):  http://localhost:3000
+#   - Backend (Django):    http://localhost:8000/api/docs/
+#   - AI Service (FastAPI): http://localhost:8001/docs
+#   - Postgres 16:         localhost:5433 (shared DB; Django uses `public`, AI uses `ai` schema)
+
+name: project-tempo
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: tempo
+      POSTGRES_PASSWORD: tempo
+      POSTGRES_DB: tempo
+    ports:
+      - "5433:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tempo"]
+      interval: 5s
+      retries: 10
+
+  ai-service:
+    build: ./ai-service
+    ports:
+      - "8001:8001"
+    environment:
+      AI_MODE: ${AI_MODE:-mock}
+      AI_INTERNAL_TOKEN: ${AI_INTERNAL_TOKEN:-change-me}
+      AI_DATABASE_URL: postgresql://tempo:tempo@postgres:5432/tempo
+      AI_OLLAMA_URL: ${AI_OLLAMA_URL:-http://ollama:11434}
+      AI_QDRANT_URL: ${AI_QDRANT_URL:-http://qdrant:6333}
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  backend:
+    build: ./backend
+    ports:
+      - "8000:8000"
+    environment:
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:-dev-insecure-change-me}
+      DJANGO_DEBUG: ${DJANGO_DEBUG:-true}
+      DJANGO_ALLOWED_HOSTS: localhost,127.0.0.1,backend
+      DATABASE_URL: postgresql://tempo:tempo@postgres:5432/tempo
+      CORS_ALLOWED_ORIGINS: http://localhost:3000
+      AI_SERVICE_URL: http://ai-service:8001
+      AI_INTERNAL_TOKEN: ${AI_INTERNAL_TOKEN:-change-me}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      ai-service:
+        condition: service_started
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        NEXT_PUBLIC_API_URL: http://localhost:8000
+    ports:
+      - "3000:3000"
+    depends_on:
+      - backend
+
+volumes:
+  pgdata:

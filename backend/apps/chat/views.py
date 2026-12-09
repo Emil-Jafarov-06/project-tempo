@@ -1,0 +1,204 @@
+import uuid
+from datetime import date
+
+from django.db import transaction
+from django.shortcuts import get_object_or_404
+from django.utils import timezone
+from drf_spectacular.utils import extend_schema
+from rest_framework import status, viewsets
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.request import Request
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from apps.chat.ai_client import (
+    AIServiceError,
+    build_message_request,
+    delete_user_memory,
+    fetch_user_memories,
+    send_to_ai,
+)
+from apps.chat.models import ChatMessage, Conversation, PlanProposal, TaskOutcomeLog
+from apps.chat.serializers import (
+    ChatMessageSerializer,
+    ConversationSerializer,
+    MemoriesResponseSerializer,
+    SendMessageResponseSerializer,
+    SendMessageSerializer,
+)
+from apps.planner.models import Task
+
+
+class ConversationViewSet(viewsets.ModelViewSet):
+    serializer_class = ConversationSerializer
+    permission_classes = [IsAuthenticated]
+    http_method_names = ["get", "post", "patch", "delete", "head", "options"]
+
+    def get_queryset(self):
+        return Conversation.objects.filter(user=self.request.user)
+
+    def perform_create(self, serializer):
+        serializer.save(user=self.request.user)
+
+
+class ChatMessagesView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def _resolve_conversation(
+        self, request: Request, conversation_id=None, create_if_missing=False
+    ):
+        if conversation_id:
+            return get_object_or_404(Conversation, id=conversation_id, user=request.user)
+        if create_if_missing:
+            return Conversation.objects.create(user=request.user, title="New conversation")
+        return Conversation.objects.filter(user=request.user).order_by("-updated_at").first()
+
+    @extend_schema(responses={200: ChatMessageSerializer(many=True)})
+    def get(self, request: Request) -> Response:
+        conv_id = request.query_params.get("conversation_id")
+        qs = ChatMessage.objects.filter(user=request.user).select_related("plan_proposal")
+        if conv_id:
+            conv = get_object_or_404(Conversation, id=conv_id, user=request.user)
+            qs = qs.filter(conversation=conv)
+        else:
+            latest = Conversation.objects.filter(user=request.user).order_by("-updated_at").first()
+            if latest is not None:
+                qs = qs.filter(conversation=latest)
+        return Response(ChatMessageSerializer(qs.order_by("created_at"), many=True).data)
+
+    @extend_schema(
+        request=SendMessageSerializer,
+        responses={201: SendMessageResponseSerializer},
+    )
+    def post(self, request: Request) -> Response:
+        serializer = SendMessageSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        text = serializer.validated_data["message"]
+        week_start = serializer.validated_data.get("week_start")
+        conversation_id = serializer.validated_data.get("conversation_id")
+        request_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex
+
+        conversation = self._resolve_conversation(
+            request,
+            conversation_id=conversation_id,
+            create_if_missing=True,
+        )
+
+        ai_payload = build_message_request(
+            request.user,
+            text,
+            week_start=week_start,
+            conversation=conversation,
+        )
+        try:
+            ai_resp = send_to_ai(ai_payload, request_id=request_id)
+        except AIServiceError as exc:
+            return Response({"detail": str(exc)}, status=exc.status_code)
+
+        detected_events = ai_resp.get("events") or []
+        plan_data = ai_resp.get("plan")
+
+        with transaction.atomic():
+            user_msg = ChatMessage.objects.create(
+                user=request.user,
+                conversation=conversation,
+                role=ChatMessage.Role.USER,
+                text=text,
+                request_id=request_id,
+            )
+            assistant_msg = ChatMessage.objects.create(
+                user=request.user,
+                conversation=conversation,
+                role=ChatMessage.Role.ASSISTANT,
+                text=ai_resp.get("reply") or "",
+                intents=ai_resp.get("intents") or [],
+                detected_events=detected_events,
+                plan_error=ai_resp.get("plan_error"),
+                model_version=ai_resp.get("model_version") or "",
+                request_id=ai_resp.get("request_id") or request_id,
+            )
+
+            # Auto-title new conversations from the first user message
+            update_fields = ["updated_at"]
+            conversation.updated_at = timezone.now()
+            if conversation.title == "New conversation":
+                snippet = " ".join(text.split())
+                conversation.title = (snippet[:48] + "…") if len(snippet) > 48 else snippet
+                update_fields.append("title")
+            conversation.save(update_fields=update_fields)
+
+            if plan_data and plan_data.get("operations"):
+                PlanProposal.objects.create(
+                    user=request.user,
+                    chat_message=assistant_msg,
+                    operations=plan_data["operations"],
+                    status=PlanProposal.Status.PENDING,
+                )
+
+            user_tasks_by_id = {str(t.id): t for t in Task.objects.filter(user=request.user)}
+            for ev in detected_events:
+                task_id = ev.get("task_id")
+                matched_task = user_tasks_by_id.get(str(task_id)) if task_id else None
+                raw_date = ev.get("date")
+                try:
+                    ev_date = date.fromisoformat(raw_date) if raw_date else date.today()
+                except ValueError:
+                    ev_date = date.today()
+                TaskOutcomeLog.objects.create(
+                    user=request.user,
+                    task=matched_task,
+                    task_ref=ev.get("task_ref") or "task",
+                    category=matched_task.category if matched_task else "General",
+                    outcome=ev.get("outcome") or TaskOutcomeLog.Outcome.DONE,
+                    date=ev_date,
+                    note=ev.get("note"),
+                    source=TaskOutcomeLog.Source.CHAT,
+                )
+
+        assistant_msg = ChatMessage.objects.select_related("plan_proposal").get(
+            pk=assistant_msg.pk
+        )
+        return Response(
+            {
+                "conversation": ConversationSerializer(conversation).data,
+                "user_message": ChatMessageSerializer(user_msg).data,
+                "assistant_message": ChatMessageSerializer(assistant_msg).data,
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+    @extend_schema(responses={204: None})
+    def delete(self, request: Request) -> Response:
+        conv_id = request.query_params.get("conversation_id")
+        if conv_id:
+            conv = get_object_or_404(Conversation, id=conv_id, user=request.user)
+            ChatMessage.objects.filter(user=request.user, conversation=conv).delete()
+        else:
+            ChatMessage.objects.filter(user=request.user).delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class MemoriesView(APIView):
+    """Read learned AI memories for the authenticated user (proxied from ai-service)."""
+
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(responses={200: MemoriesResponseSerializer})
+    def get(self, request: Request) -> Response:
+        request_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex
+        result = fetch_user_memories(str(request.user.id), request_id=request_id)
+        return Response(result)
+
+
+class MemoryDetailView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(responses={204: None})
+    def delete(self, request: Request, memory_id: str) -> Response:
+        request_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex
+        try:
+            delete_user_memory(str(request.user.id), memory_id, request_id=request_id)
+        except AIServiceError as exc:
+            return Response({"detail": str(exc)}, status=exc.status_code)
+        return Response(status=status.HTTP_204_NO_CONTENT)

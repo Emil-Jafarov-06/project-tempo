@@ -1,15 +1,23 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, Check, Sparkles, Wrench, X } from "lucide-react";
+import {
+  AlertTriangle,
+  CheckSquare,
+  MessageSquare,
+  Sparkles,
+  Wrench,
+} from "lucide-react";
 import { useMemo, useState } from "react";
 
 import { AppShell } from "@/components/app-shell";
 import { useAuth } from "@/components/auth-provider";
+import { ChatPanel } from "@/components/calendar/chat-panel";
 import { EventModal, type EventDraft } from "@/components/calendar/event-modal";
 import { TaskModal } from "@/components/calendar/task-modal";
 import { TasksPanel } from "@/components/calendar/tasks-panel";
 import { WeekGrid } from "@/components/calendar/week-grid";
+import { useChat } from "@/components/chat-provider";
 import {
   createCalendarEvent,
   createTask,
@@ -27,6 +35,7 @@ import {
   getConflictGroups,
 } from "@/lib/conflicts";
 import { addDays, formatTimeShort, getWeekStart, toDateKey } from "@/lib/date";
+import { cn } from "@/lib/utils";
 import type {
   CalendarEvent,
   CalendarEventCreatePayload,
@@ -34,14 +43,27 @@ import type {
   TaskCreatePayload,
 } from "@/types/tempo";
 
-const PENDING_AI_PROMPT_KEY = "tempo_pending_ai_prompt";
+type SidebarTab = "tasks" | "chat";
 
 export default function CalendarPage() {
   const { profile } = useAuth();
+  const {
+    activeConversation,
+    messages: chatMessages,
+    messagesLoading: chatLoading,
+    isSending: chatSending,
+    chatError,
+    sendMessage,
+    clearActiveConversation,
+    startNewConversation,
+    dismissError,
+  } = useChat();
   const queryClient = useQueryClient();
 
   const [weekStart, setWeekStart] = useState<Date>(() => getWeekStart(new Date()));
   const weekStartKey = toDateKey(weekStart);
+
+  const [sidebarTab, setSidebarTab] = useState<SidebarTab>("tasks");
 
   // Modal states
   const [eventDraft, setEventDraft] = useState<EventDraft | null>(null);
@@ -50,9 +72,6 @@ export default function CalendarPage() {
   const [taskModalOpen, setTaskModalOpen] = useState(false);
   const [editingTask, setEditingTask] = useState<Task | null>(null);
   const [taskError, setTaskError] = useState<string | null>(null);
-
-  // Conflict report banner state
-  const [aiReportPrompt, setAiReportPrompt] = useState<string | null>(null);
 
   const { data: events = [], isLoading: eventsLoading } = useQuery({
     queryKey: ["calendar-events", weekStartKey],
@@ -65,6 +84,14 @@ export default function CalendarPage() {
   });
 
   const conflictGroups = useMemo(() => getConflictGroups(events), [events]);
+
+  const pendingPlansCount = useMemo(
+    () =>
+      chatMessages.filter(
+        (m) => m.plan_proposal && m.plan_proposal.status === "pending"
+      ).length,
+    [chatMessages]
+  );
 
   const conflictingWithDraft: CalendarEvent[] = useMemo(() => {
     if (!eventDraft?.event) return [];
@@ -131,16 +158,13 @@ export default function CalendarPage() {
 
   function handleReportToAi() {
     const prompt = buildConflictPrompt(conflictGroups);
-    if (typeof window !== "undefined") {
-      window.sessionStorage.setItem(PENDING_AI_PROMPT_KEY, prompt);
-    }
-    setAiReportPrompt(prompt);
+    setSidebarTab("chat");
+    sendMessage(prompt, weekStartKey);
   }
 
   function handleFixManually() {
     if (conflictGroups.length === 0) return;
     const firstGroup = conflictGroups[0];
-    // Prefer opening a movable event first; fallback to the second event in the conflict.
     const movable = firstGroup.events.find((ev) => !ev.is_fixed) ?? firstGroup.events[0];
     setEventError(null);
     setEventDraft({ event: movable });
@@ -155,7 +179,7 @@ export default function CalendarPage() {
               Weekly Calendar
             </h1>
             <p className="mt-0.5 text-sm text-slate-600 dark:text-slate-400">
-              Click any time slot to add an event, or schedule tasks from your sidebar.
+              Click any time slot to add an event, manage tasks, or chat with Tempo AI.
             </p>
           </div>
         </header>
@@ -209,44 +233,19 @@ export default function CalendarPage() {
                 </button>
                 <button
                   type="button"
+                  disabled={chatSending}
                   onClick={handleReportToAi}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white transition-all duration-150 hover:bg-indigo-700 active:scale-95"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white transition-all duration-150 hover:bg-indigo-700 active:scale-95 disabled:opacity-60"
                 >
                   <Sparkles className="h-3.5 w-3.5" />
                   Report to AI to fix
                 </button>
               </div>
             </div>
-
-            {aiReportPrompt && (
-              <div className="animate-fade-in mt-3 flex items-start justify-between gap-3 rounded-xl border border-indigo-200 bg-white/90 p-3 text-xs text-slate-700 dark:border-indigo-900/60 dark:bg-slate-900/90 dark:text-slate-200">
-                <div className="space-y-1">
-                  <p className="inline-flex items-center gap-1.5 font-semibold text-indigo-700 dark:text-indigo-300">
-                    <Check className="h-3.5 w-3.5" />
-                    Conflict report queued for Tempo AI
-                  </p>
-                  <p className="whitespace-pre-line text-slate-600 dark:text-slate-400">
-                    {aiReportPrompt}
-                  </p>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    AI auto-rescheduling will send this automatically once the AI Chat panel is
-                    connected, or click any event above to fix it manually right now.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setAiReportPrompt(null)}
-                  className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800"
-                  aria-label="Dismiss notice"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            )}
           </div>
         )}
 
-        <div className="grid gap-5 lg:grid-cols-[1fr_320px]">
+        <div className="grid gap-5 lg:grid-cols-[1fr_360px]">
           <WeekGrid
             weekStart={weekStart}
             events={events}
@@ -269,29 +268,80 @@ export default function CalendarPage() {
             }}
           />
 
-          <TasksPanel
-            tasks={tasks}
-            isLoading={tasksLoading}
-            onAddTask={() => {
-              setTaskError(null);
-              setEditingTask(null);
-              setTaskModalOpen(true);
-            }}
-            onEditTask={(task) => {
-              setTaskError(null);
-              setEditingTask(task);
-              setTaskModalOpen(true);
-            }}
-            onToggleDone={(task) => toggleTaskDoneMutation.mutate(task)}
-            onScheduleTask={(task) => {
-              setEventError(null);
-              setEventDraft({
-                task,
-                date: toDateKey(new Date()),
-                startTime: profile?.work_hours.start || "09:00",
-              });
-            }}
-          />
+          {/* Right Sidebar: Tasks / Tempo AI Chat Switcher */}
+          <div className="animate-fade-up delay-150 flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
+            <div className="grid grid-cols-2 border-b border-slate-200 bg-slate-50/70 p-1 dark:border-slate-800 dark:bg-slate-950/40">
+              <button
+                type="button"
+                onClick={() => setSidebarTab("tasks")}
+                className={cn(
+                  "inline-flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-semibold transition-all duration-150",
+                  sidebarTab === "tasks"
+                    ? "bg-white text-indigo-700 shadow-sm dark:bg-slate-800 dark:text-indigo-300"
+                    : "text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
+                )}
+              >
+                <CheckSquare className="h-3.5 w-3.5" />
+                Tasks ({tasks.filter((t) => t.status !== "done").length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setSidebarTab("chat")}
+                className={cn(
+                  "inline-flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-semibold transition-all duration-150",
+                  sidebarTab === "chat"
+                    ? "bg-white text-indigo-700 shadow-sm dark:bg-slate-800 dark:text-indigo-300"
+                    : "text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
+                )}
+              >
+                <MessageSquare className="h-3.5 w-3.5" />
+                Tempo AI
+                {pendingPlansCount > 0 && (
+                  <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-indigo-600 px-1 text-[10px] font-bold text-white">
+                    {pendingPlansCount}
+                  </span>
+                )}
+              </button>
+            </div>
+
+            {sidebarTab === "tasks" ? (
+              <TasksPanel
+                tasks={tasks}
+                isLoading={tasksLoading}
+                onAddTask={() => {
+                  setTaskError(null);
+                  setEditingTask(null);
+                  setTaskModalOpen(true);
+                }}
+                onEditTask={(task) => {
+                  setTaskError(null);
+                  setEditingTask(task);
+                  setTaskModalOpen(true);
+                }}
+                onToggleDone={(task) => toggleTaskDoneMutation.mutate(task)}
+                onScheduleTask={(task) => {
+                  setEventError(null);
+                  setEventDraft({
+                    task,
+                    date: toDateKey(new Date()),
+                    startTime: profile?.work_hours.start || "09:00",
+                  });
+                }}
+              />
+            ) : (
+              <ChatPanel
+                title={activeConversation?.title || "New conversation"}
+                messages={chatMessages}
+                isLoading={chatLoading}
+                isSending={chatSending}
+                error={chatError}
+                onSend={(text) => sendMessage(text, weekStartKey)}
+                onClear={clearActiveConversation}
+                onNewConversation={startNewConversation}
+                onDismissError={dismissError}
+              />
+            )}
+          </div>
         </div>
       </div>
 

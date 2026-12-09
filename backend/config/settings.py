@@ -36,6 +36,7 @@ INSTALLED_APPS = [
     "apps.core",
     "apps.accounts",
     "apps.planner",
+    "apps.chat",
 ]
 
 MIDDLEWARE = [

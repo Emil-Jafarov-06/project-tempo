@@ -165,6 +165,60 @@ export interface CalendarEventCreatePayload {
 
 export type CalendarEventUpdatePayload = Partial<CalendarEventCreatePayload>;
 
+export type PlanProposalStatus = "pending" | "accepted" | "rejected";
+
+export interface PlanProposal {
+  id: string;
+  operations: PlanOperation[];
+  status: PlanProposalStatus;
+  created_at: string;
+  resolved_at: string | null;
+}
+
+export interface Conversation {
+  id: string;
+  title: string;
+  message_count: number;
+  last_message_preview: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ChatMessageItem {
+  id: string;
+  conversation_id: string | null;
+  role: "user" | "assistant";
+  text: string;
+  intents: Intent[];
+  detected_events: DetectedEvent[];
+  plan_proposal: PlanProposal | null;
+  plan_error: string | null;
+  model_version: string;
+  created_at: string;
+}
+
+export interface SendMessageResponse {
+  conversation: Conversation;
+  user_message: ChatMessageItem;
+  assistant_message: ChatMessageItem;
+}
+
+export interface MemoryItem {
+  id: string;
+  content?: string;
+  text?: string;
+  type?: string;
+  kind?: string;
+  importance?: string;
+  created_at?: string;
+}
+
+export interface MemoriesResponse {
+  available: boolean;
+  memories: MemoryItem[];
+  detail: string | null;
+}
+
 export interface AuthTokens {
   access: string;
   refresh: string;

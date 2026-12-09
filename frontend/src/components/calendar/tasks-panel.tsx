@@ -41,7 +41,7 @@ export function TasksPanel({
   const filtered = filter === "all" ? tasks : tasks.filter((t) => t.status === filter);
 
   return (
-    <aside className="animate-fade-up delay-150 flex flex-col rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
+    <aside className="flex h-[680px] flex-col">
       <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3.5 dark:border-slate-800">
         <div>
           <h2 className="text-sm font-semibold text-slate-900 dark:text-white">Tasks</h2>

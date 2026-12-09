@@ -6,12 +6,16 @@ import type {
   CalendarEventCreatePayload,
   CalendarEventUpdatePayload,
   ChangePasswordPayload,
+  ChatMessageItem,
+  Conversation,
   HealthResponse,
   LoginPayload,
+  MemoriesResponse,
   Profile,
   ProfileUpdatePayload,
   RegisterPayload,
   RegisterResponse,
+  SendMessageResponse,
   Task,
   TaskCreatePayload,
   TaskUpdatePayload,
@@ -288,4 +292,77 @@ export function updateCalendarEvent(
 
 export function deleteCalendarEvent(id: string): Promise<void> {
   return apiFetch<void>(`/api/calendar/events/${id}/`, { method: "DELETE" }, { auth: true });
+}
+
+// ------------------------------------------------------------------ Chat & Conversations
+
+export function listConversations(): Promise<Conversation[]> {
+  return apiFetch<Conversation[]>("/api/chat/conversations/", {}, { auth: true });
+}
+
+export function createConversation(title?: string): Promise<Conversation> {
+  return apiFetch<Conversation>(
+    "/api/chat/conversations/",
+    { method: "POST", body: JSON.stringify(title ? { title } : {}) },
+    { auth: true }
+  );
+}
+
+export function renameConversation(id: string, title: string): Promise<Conversation> {
+  return apiFetch<Conversation>(
+    `/api/chat/conversations/${id}/`,
+    { method: "PATCH", body: JSON.stringify({ title }) },
+    { auth: true }
+  );
+}
+
+export function deleteConversation(id: string): Promise<void> {
+  return apiFetch<void>(`/api/chat/conversations/${id}/`, { method: "DELETE" }, { auth: true });
+}
+
+export function listChatMessages(conversationId?: string | null): Promise<ChatMessageItem[]> {
+  const query = conversationId
+    ? `?conversation_id=${encodeURIComponent(conversationId)}`
+    : "";
+  return apiFetch<ChatMessageItem[]>(`/api/chat/messages/${query}`, {}, { auth: true });
+}
+
+export function sendChatMessage(
+  message: string,
+  weekStart?: string,
+  conversationId?: string | null
+): Promise<SendMessageResponse> {
+  return apiFetch<SendMessageResponse>(
+    "/api/chat/messages/",
+    {
+      method: "POST",
+      body: JSON.stringify({
+        message,
+        week_start: weekStart ?? null,
+        conversation_id: conversationId ?? null,
+      }),
+    },
+    { auth: true }
+  );
+}
+
+export function clearChatMessages(conversationId?: string | null): Promise<void> {
+  const query = conversationId
+    ? `?conversation_id=${encodeURIComponent(conversationId)}`
+    : "";
+  return apiFetch<void>(`/api/chat/messages/${query}`, { method: "DELETE" }, { auth: true });
+}
+
+// ------------------------------------------------------------------ Memories
+
+export function listMemories(): Promise<MemoriesResponse> {
+  return apiFetch<MemoriesResponse>("/api/memories/", {}, { auth: true });
+}
+
+export function deleteMemory(memoryId: string): Promise<void> {
+  return apiFetch<void>(
+    `/api/memories/${encodeURIComponent(memoryId)}/`,
+    { method: "DELETE" },
+    { auth: true }
+  );
 }

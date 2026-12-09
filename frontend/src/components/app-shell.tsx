@@ -1,6 +1,6 @@
 "use client";
 
-import { Calendar, LayoutDashboard, LogOut, Settings } from "lucide-react";
+import { Calendar, LayoutDashboard, LogOut, MessageSquare, Settings } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, type ReactNode } from "react";
@@ -43,6 +43,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const navItems = [
     { href: "/", label: t.nav.dashboard, icon: LayoutDashboard },
     { href: "/calendar", label: t.nav.calendar, icon: Calendar },
+    { href: "/chat", label: t.nav.chat, icon: MessageSquare },
     { href: "/settings", label: t.nav.preferences, icon: Settings },
   ];
 

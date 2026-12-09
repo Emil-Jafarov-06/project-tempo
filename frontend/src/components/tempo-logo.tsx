@@ -15,9 +15,9 @@ export function TempoLogo({ className }: TempoLogoProps) {
     >
       <defs>
         <linearGradient id="tempo-logo-bg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#4F46E5" />
-          <stop offset="55%" stopColor="#6366F1" />
-          <stop offset="100%" stopColor="#7C3AED" />
+          <stop offset="0%" style={{ stopColor: "rgb(var(--accent-600))" }} />
+          <stop offset="55%" style={{ stopColor: "rgb(var(--accent-500))" }} />
+          <stop offset="100%" style={{ stopColor: "rgb(var(--accent-700))" }} />
         </linearGradient>
         <linearGradient id="tempo-logo-gloss" x1="32" y1="0" x2="32" y2="34" gradientUnits="userSpaceOnUse">
           <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.22" />

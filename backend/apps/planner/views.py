@@ -3,14 +3,26 @@ from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from django.db.models import Q
+from django.shortcuts import get_object_or_404
 from django.utils import timezone
+from drf_spectacular.utils import extend_schema
 from rest_framework import viewsets
 from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import IsAuthenticated
+from rest_framework.request import Request
 from rest_framework.response import Response
+from rest_framework.views import APIView
 
-from apps.planner.models import CalendarEvent, Task
-from apps.planner.serializers import CalendarEventSerializer, TaskSerializer
+from apps.planner.history import revert_action_log, snapshot_event
+from apps.planner.models import ActionLog, CalendarEvent, Notification, Task
+from apps.planner.reminders import sync_user_reminders
+from apps.planner.serializers import (
+    ActionLogSerializer,
+    CalendarEventSerializer,
+    NotificationListResponseSerializer,
+    NotificationSerializer,
+    TaskSerializer,
+)
 
 
 def expand_events_for_week(
@@ -128,13 +140,38 @@ class CalendarEventViewSet(viewsets.ModelViewSet):
         return Response(serializer.data)
 
     def perform_create(self, serializer):
-        serializer.save(user=self.request.user)
+        ev = serializer.save(user=self.request.user)
+        ActionLog.objects.create(
+            user=self.request.user,
+            action_type=ActionLog.ActionType.EVENT_CREATED,
+            summary=f'Created event "{ev.title}"',
+            revert_payload={"event_id": str(ev.id)},
+        )
+
+    def perform_update(self, serializer):
+        before = snapshot_event(serializer.instance)
+        ev = serializer.save()
+        ActionLog.objects.create(
+            user=self.request.user,
+            action_type=ActionLog.ActionType.EVENT_UPDATED,
+            summary=f'Updated event "{ev.title}"',
+            revert_payload={"before": before},
+        )
 
     def perform_destroy(self, instance: CalendarEvent):
         from apps.chat.models import PlanProposal
 
+        before = snapshot_event(instance)
         deleted_id = str(instance.id)
+        title = instance.title
         instance.delete()
+
+        ActionLog.objects.create(
+            user=self.request.user,
+            action_type=ActionLog.ActionType.EVENT_DELETED,
+            summary=f'Deleted event "{title}"',
+            revert_payload={"before": before},
+        )
 
         # Prune or dismiss any pending AI plan proposals targeting this deleted event
         pending = PlanProposal.objects.filter(
@@ -160,3 +197,72 @@ class CalendarEventViewSet(viewsets.ModelViewSet):
             else:
                 proposal.operations = remaining
                 proposal.save(update_fields=["operations"])
+
+
+class ActionHistoryListView(APIView):
+    """Recent reversible calendar and AI plan actions for the current user."""
+
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(responses={200: ActionLogSerializer(many=True)})
+    def get(self, request: Request) -> Response:
+        logs = ActionLog.objects.filter(user=request.user)[:30]
+        return Response(ActionLogSerializer(logs, many=True).data)
+
+
+class ActionHistoryRevertView(APIView):
+    """Atomically undo a logged calendar or AI plan action."""
+
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(responses={200: ActionLogSerializer})
+    def post(self, request: Request, action_id) -> Response:
+        action = get_object_or_404(ActionLog, id=action_id, user=request.user)
+        reverted = revert_action_log(request.user, action)
+        return Response(ActionLogSerializer(reverted).data)
+
+
+class NotificationListView(APIView):
+    """Sync due reminders and return the user's notifications."""
+
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(responses={200: NotificationListResponseSerializer})
+    def get(self, request: Request) -> Response:
+        sync_user_reminders(request.user)
+        qs = Notification.objects.filter(user=request.user)
+        unread_count = qs.filter(is_read=False).count()
+        items = qs[:25]
+        return Response(
+            {
+                "unread_count": unread_count,
+                "notifications": NotificationSerializer(items, many=True).data,
+            }
+        )
+
+
+class NotificationReadView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(responses={200: NotificationSerializer})
+    def post(self, request: Request, notification_id) -> Response:
+        item = get_object_or_404(Notification, id=notification_id, user=request.user)
+        if not item.is_read:
+            item.is_read = True
+            item.save(update_fields=["is_read"])
+        return Response(NotificationSerializer(item).data)
+
+
+class NotificationReadAllView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(responses={200: NotificationListResponseSerializer})
+    def post(self, request: Request) -> Response:
+        Notification.objects.filter(user=request.user, is_read=False).update(is_read=True)
+        items = Notification.objects.filter(user=request.user)[:25]
+        return Response(
+            {
+                "unread_count": 0,
+                "notifications": NotificationSerializer(items, many=True).data,
+            }
+        )

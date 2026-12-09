@@ -1,6 +1,6 @@
 from rest_framework import serializers
 
-from apps.planner.models import CalendarEvent, Task
+from apps.planner.models import ActionLog, CalendarEvent, Notification, Task
 
 
 class TaskSerializer(serializers.ModelSerializer):
@@ -92,3 +92,34 @@ class CalendarEventSerializer(serializers.ModelSerializer):
                     {"recurrence_until": "Repeat until date must be on or after the event date."}
                 )
         return attrs
+
+
+class ActionLogSerializer(serializers.ModelSerializer):
+    can_revert = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ActionLog
+        fields = (
+            "id",
+            "action_type",
+            "summary",
+            "can_revert",
+            "reverted_at",
+            "created_at",
+        )
+        read_only_fields = fields
+
+    def get_can_revert(self, obj: ActionLog) -> bool:
+        return obj.reverted_at is None
+
+
+class NotificationSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Notification
+        fields = ("id", "kind", "title", "body", "is_read", "created_at")
+        read_only_fields = fields
+
+
+class NotificationListResponseSerializer(serializers.Serializer):
+    unread_count = serializers.IntegerField()
+    notifications = NotificationSerializer(many=True)

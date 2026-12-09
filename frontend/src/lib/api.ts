@@ -1,5 +1,6 @@
 import type {
   AccountUpdatePayload,
+  ActionLogItem,
   AuthMeResponse,
   AuthTokens,
   CalendarEvent,
@@ -11,6 +12,8 @@ import type {
   HealthResponse,
   LoginPayload,
   MemoriesResponse,
+  NotificationItem,
+  NotificationsResponse,
   PlanOperation,
   PlanProposal,
   Profile,
@@ -390,6 +393,42 @@ export function resolvePlanProposal(
         operations !== undefined ? { action, operations } : { action }
       ),
     },
+    { auth: true }
+  );
+}
+
+// ------------------------------------------------------------------ Action History & Undo
+
+export function listActionHistory(): Promise<ActionLogItem[]> {
+  return apiFetch<ActionLogItem[]>("/api/history/", {}, { auth: true });
+}
+
+export function revertAction(actionId: string): Promise<ActionLogItem> {
+  return apiFetch<ActionLogItem>(
+    `/api/history/${encodeURIComponent(actionId)}/revert/`,
+    { method: "POST" },
+    { auth: true }
+  );
+}
+
+// ------------------------------------------------------------------ Notifications / Reminders
+
+export function listNotifications(): Promise<NotificationsResponse> {
+  return apiFetch<NotificationsResponse>("/api/notifications/", {}, { auth: true });
+}
+
+export function markNotificationRead(notificationId: string): Promise<NotificationItem> {
+  return apiFetch<NotificationItem>(
+    `/api/notifications/${encodeURIComponent(notificationId)}/read/`,
+    { method: "POST" },
+    { auth: true }
+  );
+}
+
+export function markAllNotificationsRead(): Promise<NotificationsResponse> {
+  return apiFetch<NotificationsResponse>(
+    "/api/notifications/read-all/",
+    { method: "POST" },
     { auth: true }
   );
 }

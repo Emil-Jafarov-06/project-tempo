@@ -6,7 +6,8 @@ from django.db import transaction
 from django.utils.dateparse import parse_datetime
 from rest_framework.exceptions import ValidationError
 
-from apps.planner.models import CalendarEvent, Task
+from apps.planner.history import snapshot_event
+from apps.planner.models import ActionLog, CalendarEvent, Task
 
 
 def _parse_aware(value: str, field_name: str) -> datetime:
@@ -21,9 +22,11 @@ def _parse_aware(value: str, field_name: str) -> datetime:
 def apply_plan_operations(user, operations: list[dict]) -> list[dict]:
     """Validate and apply a list of plan operations atomically for `user`.
 
-    Returns the normalized list of applied operations (saved as `final_operations`).
+    Returns the normalized list of applied operations (saved as `final_operations`)
+    and records a reversible ActionLog entry so the user can undo the whole plan.
     """
     applied: list[dict] = []
+    undo_steps: list[dict] = []
 
     with transaction.atomic():
         for idx, raw_op in enumerate(operations):
@@ -51,7 +54,7 @@ def apply_plan_operations(user, operations: list[dict]) -> list[dict]:
                 if task_id:
                     task = Task.objects.filter(id=task_id, user=user).first()
 
-                CalendarEvent.objects.create(
+                created_ev = CalendarEvent.objects.create(
                     user=user,
                     task=task,
                     title=title,
@@ -60,6 +63,7 @@ def apply_plan_operations(user, operations: list[dict]) -> list[dict]:
                     is_fixed=False,
                     source=CalendarEvent.Source.AI,
                 )
+                undo_steps.append({"kind": "delete_created", "event_id": str(created_ev.id)})
                 applied.append(
                     {
                         "op": "create",
@@ -94,6 +98,7 @@ def apply_plan_operations(user, operations: list[dict]) -> list[dict]:
                         {"operations": f"Operation #{idx + 1}: end must be after start."}
                     )
 
+                undo_steps.append({"kind": "restore_event", "before": snapshot_event(event)})
                 event.start = start
                 event.end = end
                 event.source = CalendarEvent.Source.AI
@@ -124,6 +129,7 @@ def apply_plan_operations(user, operations: list[dict]) -> list[dict]:
                             )
                         }
                     )
+                undo_steps.append({"kind": "restore_event", "before": snapshot_event(event)})
                 ev_id_str = str(event.id)
                 event.delete()
                 applied.append(
@@ -138,5 +144,14 @@ def apply_plan_operations(user, operations: list[dict]) -> list[dict]:
                 raise ValidationError(
                     {"operations": f"Operation #{idx + 1}: unknown op '{op_type}'."}
                 )
+
+        if applied:
+            count = len(applied)
+            ActionLog.objects.create(
+                user=user,
+                action_type=ActionLog.ActionType.PLAN_APPLIED,
+                summary=f"Applied AI plan ({count} {'change' if count == 1 else 'changes'})",
+                revert_payload={"undo_steps": undo_steps},
+            )
 
     return applied

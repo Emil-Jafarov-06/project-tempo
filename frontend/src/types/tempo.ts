@@ -230,6 +230,37 @@ export interface MemoriesResponse {
   detail: string | null;
 }
 
+export type ActionLogType =
+  | "event_created"
+  | "event_updated"
+  | "event_deleted"
+  | "plan_applied";
+
+export interface ActionLogItem {
+  id: string;
+  action_type: ActionLogType;
+  summary: string;
+  can_revert: boolean;
+  reverted_at: string | null;
+  created_at: string;
+}
+
+export type NotificationKind = "upcoming_event" | "deadline" | "missed_task";
+
+export interface NotificationItem {
+  id: string;
+  kind: NotificationKind;
+  title: string;
+  body: string;
+  is_read: boolean;
+  created_at: string;
+}
+
+export interface NotificationsResponse {
+  unread_count: number;
+  notifications: NotificationItem[];
+}
+
 export interface AuthTokens {
   access: string;
   refresh: string;

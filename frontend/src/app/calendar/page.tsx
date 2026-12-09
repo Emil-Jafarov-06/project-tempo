@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
   CheckSquare,
+  History,
   MessageSquare,
   Sparkles,
   Wrench,
@@ -14,6 +15,7 @@ import { AppShell } from "@/components/app-shell";
 import { useAuth } from "@/components/auth-provider";
 import { ChatPanel } from "@/components/calendar/chat-panel";
 import { EventModal, type EventDraft } from "@/components/calendar/event-modal";
+import { HistoryDrawer } from "@/components/calendar/history-drawer";
 import { PlanReviewPanel } from "@/components/calendar/plan-review-panel";
 import { TaskModal } from "@/components/calendar/task-modal";
 import { TasksPanel } from "@/components/calendar/tasks-panel";
@@ -25,10 +27,12 @@ import {
   deleteCalendarEvent,
   deleteTask,
   extractErrorMessage,
+  listActionHistory,
   listCalendarEvents,
   listPlanProposals,
   listTasks,
   resolvePlanProposal,
+  revertAction,
   updateCalendarEvent,
   updateTask,
 } from "@/lib/api";
@@ -82,6 +86,10 @@ export default function CalendarPage() {
   const [previewOps, setPreviewOps] = useState<PlanOperation[]>([]);
   const [planError, setPlanError] = useState<string | null>(null);
 
+  // Action History drawer state
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+
   const { data: events = [], isLoading: eventsLoading } = useQuery({
     queryKey: ["calendar-events", weekStartKey],
     queryFn: () => listCalendarEvents(weekStartKey),
@@ -95,6 +103,26 @@ export default function CalendarPage() {
   const { data: pendingProposals = [] } = useQuery({
     queryKey: ["plan-proposals", "pending"],
     queryFn: () => listPlanProposals("pending"),
+  });
+
+  const { data: actionHistory = [], isLoading: historyLoading } = useQuery({
+    queryKey: ["action-history"],
+    queryFn: listActionHistory,
+    enabled: historyOpen,
+  });
+
+  const revertActionMutation = useMutation({
+    mutationFn: (actionId: string) => revertAction(actionId),
+    onMutate: () => setHistoryError(null),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["action-history"] });
+      void queryClient.invalidateQueries({ queryKey: ["calendar-events"] });
+      void queryClient.invalidateQueries({ queryKey: ["plan-proposals"] });
+      void queryClient.invalidateQueries({ queryKey: ["notifications"] });
+    },
+    onError: (err) => {
+      setHistoryError(extractErrorMessage(err, "Could not undo this action."));
+    },
   });
 
   const activeProposal = useMemo(() => {
@@ -131,6 +159,8 @@ export default function CalendarPage() {
       void queryClient.invalidateQueries({ queryKey: ["plan-proposals"] });
       void queryClient.invalidateQueries({ queryKey: ["calendar-events"] });
       void queryClient.invalidateQueries({ queryKey: ["chat-messages"] });
+      void queryClient.invalidateQueries({ queryKey: ["action-history"] });
+      void queryClient.invalidateQueries({ queryKey: ["notifications"] });
     },
     onError: (err) => {
       setPlanError(extractErrorMessage(err, "Could not apply plan proposal."));
@@ -154,8 +184,36 @@ export default function CalendarPage() {
       setEventDraft(null);
       setEventError(null);
       void queryClient.invalidateQueries({ queryKey: ["calendar-events"] });
+      void queryClient.invalidateQueries({ queryKey: ["action-history"] });
+      void queryClient.invalidateQueries({ queryKey: ["notifications"] });
     },
     onError: (err) => setEventError(extractErrorMessage(err, "Could not save event.")),
+  });
+
+  const moveEventMutation = useMutation({
+    mutationFn: ({ eventId, start, end }: { eventId: string; start: string; end: string }) =>
+      updateCalendarEvent(eventId, { start, end }),
+    onMutate: async ({ eventId, start, end }) => {
+      await queryClient.cancelQueries({ queryKey: ["calendar-events", weekStartKey] });
+      const previous = queryClient.getQueryData<CalendarEvent[]>([
+        "calendar-events",
+        weekStartKey,
+      ]);
+      queryClient.setQueryData<CalendarEvent[]>(["calendar-events", weekStartKey], (old = []) =>
+        old.map((ev) => (ev.id === eventId ? { ...ev, start, end } : ev))
+      );
+      return { previous };
+    },
+    onError: (_err, _vars, ctx) => {
+      if (ctx?.previous) {
+        queryClient.setQueryData(["calendar-events", weekStartKey], ctx.previous);
+      }
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: ["calendar-events"] });
+      void queryClient.invalidateQueries({ queryKey: ["action-history"] });
+      void queryClient.invalidateQueries({ queryKey: ["notifications"] });
+    },
   });
 
   const deleteEventMutation = useMutation({
@@ -166,6 +224,8 @@ export default function CalendarPage() {
       void queryClient.invalidateQueries({ queryKey: ["calendar-events"] });
       void queryClient.invalidateQueries({ queryKey: ["plan-proposals"] });
       void queryClient.invalidateQueries({ queryKey: ["chat-messages"] });
+      void queryClient.invalidateQueries({ queryKey: ["action-history"] });
+      void queryClient.invalidateQueries({ queryKey: ["notifications"] });
     },
     onError: (err) => setEventError(extractErrorMessage(err, "Could not delete event.")),
   });
@@ -228,6 +288,17 @@ export default function CalendarPage() {
               Click any time slot to add an event, manage tasks, or chat with Tempo AI.
             </p>
           </div>
+          <button
+            type="button"
+            onClick={() => {
+              setHistoryError(null);
+              setHistoryOpen(true);
+            }}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition-all duration-150 hover:bg-slate-50 active:scale-95 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+          >
+            <History className="h-3.5 w-3.5" />
+            History & Undo
+          </button>
         </header>
 
         {/* Active Plan Review Panel (Approve / Edit / Decline) */}
@@ -340,6 +411,9 @@ export default function CalendarPage() {
               setEventError(null);
               setEventDraft({ event });
             }}
+            onEventDrop={(eventId, start, end) =>
+              moveEventMutation.mutate({ eventId, start, end })
+            }
             onAddClick={() => {
               setEventError(null);
               setEventDraft({ date: toDateKey(new Date()), startTime: "09:00" });
@@ -460,6 +534,17 @@ export default function CalendarPage() {
         }}
         onSave={(payload, taskId) => saveTaskMutation.mutate({ payload, taskId })}
         onDelete={(taskId) => deleteTaskMutation.mutate(taskId)}
+      />
+      <HistoryDrawer
+        open={historyOpen}
+        items={actionHistory}
+        isLoading={historyLoading}
+        revertingId={
+          revertActionMutation.isPending ? revertActionMutation.variables ?? null : null
+        }
+        error={historyError}
+        onClose={() => setHistoryOpen(false)}
+        onRevert={(actionId) => revertActionMutation.mutate(actionId)}
       />
     </AppShell>
   );

@@ -6,6 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, type ReactNode } from "react";
 
 import { useAuth } from "@/components/auth-provider";
+import { NotificationsBell } from "@/components/notifications-bell";
 import { TempoLogo } from "@/components/tempo-logo";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { getUiStrings } from "@/lib/i18n";
@@ -83,6 +84,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           </div>
 
           <div className="flex items-center gap-2.5">
+            <NotificationsBell />
             <Link
               href="/profile"
               className={cn(

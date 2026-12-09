@@ -8,12 +8,13 @@ import {
   Sparkles,
   Wrench,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 
 import { AppShell } from "@/components/app-shell";
 import { useAuth } from "@/components/auth-provider";
 import { ChatPanel } from "@/components/calendar/chat-panel";
 import { EventModal, type EventDraft } from "@/components/calendar/event-modal";
+import { PlanReviewPanel } from "@/components/calendar/plan-review-panel";
 import { TaskModal } from "@/components/calendar/task-modal";
 import { TasksPanel } from "@/components/calendar/tasks-panel";
 import { WeekGrid } from "@/components/calendar/week-grid";
@@ -25,7 +26,9 @@ import {
   deleteTask,
   extractErrorMessage,
   listCalendarEvents,
+  listPlanProposals,
   listTasks,
+  resolvePlanProposal,
   updateCalendarEvent,
   updateTask,
 } from "@/lib/api";
@@ -39,6 +42,7 @@ import { cn } from "@/lib/utils";
 import type {
   CalendarEvent,
   CalendarEventCreatePayload,
+  PlanOperation,
   Task,
   TaskCreatePayload,
 } from "@/types/tempo";
@@ -73,6 +77,11 @@ export default function CalendarPage() {
   const [editingTask, setEditingTask] = useState<Task | null>(null);
   const [taskError, setTaskError] = useState<string | null>(null);
 
+  // Plan Review state
+  const [selectedPlanId, setSelectedPlanId] = useState<string | null>(null);
+  const [previewOps, setPreviewOps] = useState<PlanOperation[]>([]);
+  const [planError, setPlanError] = useState<string | null>(null);
+
   const { data: events = [], isLoading: eventsLoading } = useQuery({
     queryKey: ["calendar-events", weekStartKey],
     queryFn: () => listCalendarEvents(weekStartKey),
@@ -83,15 +92,50 @@ export default function CalendarPage() {
     queryFn: () => listTasks(),
   });
 
+  const { data: pendingProposals = [] } = useQuery({
+    queryKey: ["plan-proposals", "pending"],
+    queryFn: () => listPlanProposals("pending"),
+  });
+
+  const activeProposal = useMemo(() => {
+    if (pendingProposals.length === 0) return null;
+    if (selectedPlanId) {
+      const found = pendingProposals.find((p) => p.id === selectedPlanId);
+      if (found) return found;
+    }
+    return pendingProposals[0];
+  }, [pendingProposals, selectedPlanId]);
+
   const conflictGroups = useMemo(() => getConflictGroups(events), [events]);
 
-  const pendingPlansCount = useMemo(
-    () =>
-      chatMessages.filter(
-        (m) => m.plan_proposal && m.plan_proposal.status === "pending"
-      ).length,
-    [chatMessages]
-  );
+  const pendingPlansCount = pendingProposals.length;
+
+  const handlePreviewChange = useCallback((ops: PlanOperation[]) => {
+    setPreviewOps(ops);
+  }, []);
+
+  const resolvePlanMutation = useMutation({
+    mutationFn: ({
+      planId,
+      action,
+      operations,
+    }: {
+      planId: string;
+      action: "approve" | "decline";
+      operations?: PlanOperation[];
+    }) => resolvePlanProposal(planId, action, operations),
+    onMutate: () => setPlanError(null),
+    onSuccess: () => {
+      setPreviewOps([]);
+      setSelectedPlanId(null);
+      void queryClient.invalidateQueries({ queryKey: ["plan-proposals"] });
+      void queryClient.invalidateQueries({ queryKey: ["calendar-events"] });
+      void queryClient.invalidateQueries({ queryKey: ["chat-messages"] });
+    },
+    onError: (err) => {
+      setPlanError(extractErrorMessage(err, "Could not apply plan proposal."));
+    },
+  });
 
   const conflictingWithDraft: CalendarEvent[] = useMemo(() => {
     if (!eventDraft?.event) return [];
@@ -120,6 +164,8 @@ export default function CalendarPage() {
       setEventDraft(null);
       setEventError(null);
       void queryClient.invalidateQueries({ queryKey: ["calendar-events"] });
+      void queryClient.invalidateQueries({ queryKey: ["plan-proposals"] });
+      void queryClient.invalidateQueries({ queryKey: ["chat-messages"] });
     },
     onError: (err) => setEventError(extractErrorMessage(err, "Could not delete event.")),
   });
@@ -183,6 +229,37 @@ export default function CalendarPage() {
             </p>
           </div>
         </header>
+
+        {/* Active Plan Review Panel (Approve / Edit / Decline) */}
+        {activeProposal && (
+          <PlanReviewPanel
+            proposal={activeProposal}
+            events={events}
+            resolving={resolvePlanMutation.isPending}
+            error={planError}
+            onPreviewChange={handlePreviewChange}
+            onApprove={(operations) =>
+              resolvePlanMutation.mutate({
+                planId: activeProposal.id,
+                action: "approve",
+                operations,
+              })
+            }
+            onDecline={() =>
+              resolvePlanMutation.mutate({
+                planId: activeProposal.id,
+                action: "decline",
+              })
+            }
+            onAskRevise={() => {
+              setSidebarTab("chat");
+              sendMessage(
+                "Can you revise the last proposed plan? I'd like different time slots.",
+                weekStartKey
+              );
+            }}
+          />
+        )}
 
         {/* Conflict Alert Banner */}
         {conflictGroups.length > 0 && (
@@ -249,6 +326,7 @@ export default function CalendarPage() {
           <WeekGrid
             weekStart={weekStart}
             events={events}
+            previewOps={activeProposal ? previewOps : []}
             workHours={profile?.work_hours}
             isLoading={eventsLoading}
             onPrevWeek={() => setWeekStart((d) => addDays(d, -7))}
@@ -335,9 +413,19 @@ export default function CalendarPage() {
                 isLoading={chatLoading}
                 isSending={chatSending}
                 error={chatError}
+                resolvingPlanId={
+                  resolvePlanMutation.isPending ? resolvePlanMutation.variables?.planId ?? null : null
+                }
                 onSend={(text) => sendMessage(text, weekStartKey)}
                 onClear={clearActiveConversation}
                 onNewConversation={startNewConversation}
+                onReviewPlan={(planId) => setSelectedPlanId(planId)}
+                onQuickApprovePlan={(planId) =>
+                  resolvePlanMutation.mutate({ planId, action: "approve" })
+                }
+                onQuickDeclinePlan={(planId) =>
+                  resolvePlanMutation.mutate({ planId, action: "decline" })
+                }
                 onDismissError={dismissError}
               />
             )}

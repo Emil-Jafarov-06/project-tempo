@@ -3,12 +3,14 @@
 import {
   AlertCircle,
   CalendarClock,
+  Check,
   CheckCircle2,
   Loader2,
   Plus,
   Send,
   Sparkles,
   Trash2,
+  X,
 } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
@@ -54,9 +56,13 @@ interface ChatPanelProps {
   isLoading: boolean;
   isSending: boolean;
   error: string | null;
+  resolvingPlanId?: string | null;
   onSend: (text: string) => void;
   onClear: () => void;
   onNewConversation?: () => void;
+  onQuickApprovePlan?: (planId: string) => void;
+  onQuickDeclinePlan?: (planId: string) => void;
+  onReviewPlan?: (planId: string) => void;
   onDismissError: () => void;
 }
 
@@ -68,9 +74,13 @@ export function ChatPanel({
   isLoading,
   isSending,
   error,
+  resolvingPlanId = null,
   onSend,
   onClear,
   onNewConversation,
+  onQuickApprovePlan,
+  onQuickDeclinePlan,
+  onReviewPlan,
   onDismissError,
 }: ChatPanelProps) {
   const [draft, setDraft] = useState("");
@@ -224,7 +234,9 @@ export function ChatPanel({
                               : "bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300"
                         )}
                       >
-                        {msg.plan_proposal.status}
+                        {msg.plan_proposal.decision && msg.plan_proposal.decision !== "pending"
+                          ? msg.plan_proposal.decision
+                          : msg.plan_proposal.status}
                       </span>
                     </div>
                     <ul className="space-y-1.5">
@@ -244,6 +256,43 @@ export function ChatPanel({
                         </li>
                       ))}
                     </ul>
+
+                    {msg.plan_proposal.status === "pending" &&
+                      (onQuickApprovePlan || onQuickDeclinePlan || onReviewPlan) && (
+                        <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-slate-200/70 pt-2 dark:border-slate-800">
+                          {onReviewPlan && (
+                            <button
+                              type="button"
+                              onClick={() => onReviewPlan(msg.plan_proposal!.id)}
+                              className="rounded-md border border-indigo-200 bg-indigo-50 px-2 py-1 text-[10px] font-semibold text-indigo-700 transition-colors hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300"
+                            >
+                              Review on Calendar
+                            </button>
+                          )}
+                          {onQuickApprovePlan && (
+                            <button
+                              type="button"
+                              disabled={resolvingPlanId === msg.plan_proposal.id}
+                              onClick={() => onQuickApprovePlan(msg.plan_proposal!.id)}
+                              className="inline-flex items-center gap-1 rounded-md bg-indigo-600 px-2 py-1 text-[10px] font-semibold text-white transition-colors hover:bg-indigo-700 disabled:opacity-50"
+                            >
+                              <Check className="h-3 w-3" />
+                              Approve
+                            </button>
+                          )}
+                          {onQuickDeclinePlan && (
+                            <button
+                              type="button"
+                              disabled={resolvingPlanId === msg.plan_proposal.id}
+                              onClick={() => onQuickDeclinePlan(msg.plan_proposal!.id)}
+                              className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[10px] font-semibold text-slate-600 transition-colors hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                            >
+                              <X className="h-3 w-3" />
+                              Decline
+                            </button>
+                          )}
+                        </div>
+                      )}
                   </div>
                 )}
               </div>

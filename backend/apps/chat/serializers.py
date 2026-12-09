@@ -42,8 +42,32 @@ class ConversationSerializer(serializers.ModelSerializer):
 class PlanProposalSerializer(serializers.ModelSerializer):
     class Meta:
         model = PlanProposal
-        fields = ("id", "operations", "status", "created_at", "resolved_at")
+        fields = (
+            "id",
+            "operations",
+            "final_operations",
+            "status",
+            "decision",
+            "model_version",
+            "request_id",
+            "created_at",
+            "resolved_at",
+        )
         read_only_fields = fields
+
+
+class ResolvePlanSerializer(serializers.Serializer):
+    action = serializers.ChoiceField(choices=["approve", "decline"])
+    operations = serializers.ListField(
+        child=serializers.DictField(),
+        required=False,
+        allow_empty=True,
+    )
+
+
+class ResolvePlanResponseSerializer(serializers.Serializer):
+    proposal = PlanProposalSerializer()
+    applied_count = serializers.IntegerField()
 
 
 class ChatMessageSerializer(serializers.ModelSerializer):

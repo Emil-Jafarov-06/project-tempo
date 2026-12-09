@@ -19,10 +19,14 @@ from apps.chat.ai_client import (
     send_to_ai,
 )
 from apps.chat.models import ChatMessage, Conversation, PlanProposal, TaskOutcomeLog
+from apps.chat.plan_applier import apply_plan_operations
 from apps.chat.serializers import (
     ChatMessageSerializer,
     ConversationSerializer,
     MemoriesResponseSerializer,
+    PlanProposalSerializer,
+    ResolvePlanResponseSerializer,
+    ResolvePlanSerializer,
     SendMessageResponseSerializer,
     SendMessageSerializer,
 )
@@ -134,6 +138,9 @@ class ChatMessagesView(APIView):
                     chat_message=assistant_msg,
                     operations=plan_data["operations"],
                     status=PlanProposal.Status.PENDING,
+                    decision=PlanProposal.Decision.PENDING,
+                    model_version=ai_resp.get("model_version") or "",
+                    request_id=ai_resp.get("request_id") or request_id,
                 )
 
             user_tasks_by_id = {str(t.id): t for t in Task.objects.filter(user=request.user)}
@@ -177,6 +184,114 @@ class ChatMessagesView(APIView):
         else:
             ChatMessage.objects.filter(user=request.user).delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class PlanProposalListView(APIView):
+    """List plan proposals for the authenticated user (filterable by ?status=pending)."""
+
+    permission_classes = [IsAuthenticated]
+
+    def _cleanup_stale_pending(self, user) -> None:
+        """Auto-dismiss pending proposals whose referenced calendar events no longer exist."""
+        from apps.planner.models import CalendarEvent
+
+        pending = list(
+            PlanProposal.objects.filter(user=user, status=PlanProposal.Status.PENDING)
+        )
+        if not pending:
+            return
+        existing_ids = {
+            str(eid) for eid in CalendarEvent.objects.filter(user=user).values_list("id", flat=True)
+        }
+        for proposal in pending:
+            ops = proposal.operations or []
+            remaining = [
+                op
+                for op in ops
+                if op.get("op") == "create" or str(op.get("event_id") or "") in existing_ids
+            ]
+            if len(remaining) == len(ops):
+                continue
+            if not remaining:
+                proposal.status = PlanProposal.Status.REJECTED
+                proposal.decision = PlanProposal.Decision.DECLINED
+                proposal.final_operations = []
+                proposal.resolved_at = timezone.now()
+                proposal.save(
+                    update_fields=["status", "decision", "final_operations", "resolved_at"]
+                )
+            else:
+                proposal.operations = remaining
+                proposal.save(update_fields=["operations"])
+
+    @extend_schema(responses={200: PlanProposalSerializer(many=True)})
+    def get(self, request: Request) -> Response:
+        self._cleanup_stale_pending(request.user)
+        qs = PlanProposal.objects.filter(user=request.user)
+        status_param = request.query_params.get("status")
+        if status_param:
+            qs = qs.filter(status=status_param)
+        return Response(PlanProposalSerializer(qs[:25], many=True).data)
+
+
+class PlanProposalResolveView(APIView):
+    """Approve (all/subset/edited) or decline a pending PlanProposal atomically."""
+
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(
+        request=ResolvePlanSerializer,
+        responses={200: ResolvePlanResponseSerializer},
+    )
+    def post(self, request: Request, plan_id) -> Response:
+        proposal = get_object_or_404(PlanProposal, id=plan_id, user=request.user)
+        if proposal.status != PlanProposal.Status.PENDING:
+            return Response(
+                {"detail": f"Plan has already been {proposal.decision}."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        serializer = ResolvePlanSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        action = serializer.validated_data["action"]
+        submitted_ops = serializer.validated_data.get("operations")
+
+        if action == "decline" or (submitted_ops is not None and len(submitted_ops) == 0):
+            proposal.status = PlanProposal.Status.REJECTED
+            proposal.decision = PlanProposal.Decision.DECLINED
+            proposal.final_operations = []
+            proposal.resolved_at = timezone.now()
+            proposal.save(
+                update_fields=["status", "decision", "final_operations", "resolved_at"]
+            )
+            return Response(
+                {
+                    "proposal": PlanProposalSerializer(proposal).data,
+                    "applied_count": 0,
+                }
+            )
+
+        ops_to_apply = submitted_ops if submitted_ops is not None else proposal.operations
+        applied_ops = apply_plan_operations(request.user, ops_to_apply)
+
+        was_edited = submitted_ops is not None and submitted_ops != proposal.operations
+        proposal.status = PlanProposal.Status.ACCEPTED
+        proposal.decision = (
+            PlanProposal.Decision.EDITED if was_edited else PlanProposal.Decision.APPROVED
+        )
+        proposal.final_operations = applied_ops
+        proposal.resolved_at = timezone.now()
+        proposal.save(
+            update_fields=["status", "decision", "final_operations", "resolved_at"]
+        )
+
+        return Response(
+            {
+                "proposal": PlanProposalSerializer(proposal).data,
+                "applied_count": len(applied_ops),
+            }
+        )
 
 
 class MemoriesView(APIView):

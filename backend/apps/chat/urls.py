@@ -6,6 +6,8 @@ from apps.chat.views import (
     ConversationViewSet,
     MemoriesView,
     MemoryDetailView,
+    PlanProposalListView,
+    PlanProposalResolveView,
 )
 
 router = DefaultRouter()
@@ -14,6 +16,8 @@ router.register("chat/conversations", ConversationViewSet, basename="conversatio
 urlpatterns = [
     path("", include(router.urls)),
     path("chat/messages/", ChatMessagesView.as_view(), name="chat-messages"),
+    path("plans/", PlanProposalListView.as_view(), name="plans-list"),
+    path("plans/<uuid:plan_id>/resolve/", PlanProposalResolveView.as_view(), name="plans-resolve"),
     path("memories/", MemoriesView.as_view(), name="memories-list"),
     path("memories/<str:memory_id>/", MemoryDetailView.as_view(), name="memories-detail"),
 ]

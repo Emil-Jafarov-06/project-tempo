@@ -1,6 +1,14 @@
 "use client";
 
-import { AlertTriangle, ChevronLeft, ChevronRight, Lock, Plus, Repeat } from "lucide-react";
+import {
+  AlertTriangle,
+  ChevronLeft,
+  ChevronRight,
+  Lock,
+  Plus,
+  Repeat,
+  Sparkles,
+} from "lucide-react";
 
 import { getConflictingEventIds, layoutDayEvents } from "@/lib/conflicts";
 
@@ -13,7 +21,7 @@ import {
   toDateKey,
 } from "@/lib/date";
 import { cn } from "@/lib/utils";
-import type { CalendarEvent, WorkHours } from "@/types/tempo";
+import type { CalendarEvent, PlanOperation, WorkHours } from "@/types/tempo";
 
 const START_HOUR = 6;
 const END_HOUR = 23;
@@ -31,6 +39,7 @@ function parseHourDecimal(hhmm?: string): number | null {
 interface WeekGridProps {
   weekStart: Date;
   events: CalendarEvent[];
+  previewOps?: PlanOperation[];
   workHours?: WorkHours;
   isLoading: boolean;
   onPrevWeek: () => void;
@@ -44,6 +53,7 @@ interface WeekGridProps {
 export function WeekGrid({
   weekStart,
   events,
+  previewOps = [],
   workHours,
   isLoading,
   onPrevWeek,
@@ -59,13 +69,56 @@ export function WeekGrid({
   const workEndH = parseHourDecimal(workHours?.end);
   const conflictIds = getConflictingEventIds(events);
 
+  const eventsById = new Map<string, CalendarEvent>();
   const eventsByDay = new Map<string, CalendarEvent[]>();
   for (const ev of events) {
+    eventsById.set(ev.id, ev);
     const key = toDateKey(new Date(ev.start));
     const list = eventsByDay.get(key) ?? [];
     list.push(ev);
     eventsByDay.set(key, list);
   }
+
+  // Track which existing events are moved/resized or deleted in the active Plan Review preview
+  const movedEventIds = new Set<string>();
+  const deletedEventIds = new Set<string>();
+  const ghostsByDay = new Map<
+    string,
+    { key: string; title: string; start: string; end: string; kind: "create" | "move" | "resize" }[]
+  >();
+
+  previewOps.forEach((op, idx) => {
+    if (op.op === "delete") {
+      deletedEventIds.add(op.event_id);
+      return;
+    }
+    if (op.op === "move" || op.op === "resize") {
+      const target = eventsById.get(op.event_id);
+      if (!target) return;
+      movedEventIds.add(op.event_id);
+      const dateKey = toDateKey(new Date(op.start));
+      const list = ghostsByDay.get(dateKey) ?? [];
+      list.push({
+        key: `ghost-${idx}-${op.start}`,
+        title: target.title,
+        start: op.start,
+        end: op.end,
+        kind: op.op,
+      });
+      ghostsByDay.set(dateKey, list);
+      return;
+    }
+    const dateKey = toDateKey(new Date(op.start));
+    const list = ghostsByDay.get(dateKey) ?? [];
+    list.push({
+      key: `ghost-${idx}-${op.start}`,
+      title: op.title,
+      start: op.start,
+      end: op.end,
+      kind: op.op,
+    });
+    ghostsByDay.set(dateKey, list);
+  });
 
   return (
     <section className="animate-fade-up delay-75 flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
@@ -116,6 +169,12 @@ export function WeekGrid({
               <span className="inline-flex items-center gap-1.5 font-medium text-rose-600 dark:text-rose-400">
                 <span className="h-2.5 w-2.5 rounded-sm bg-rose-500" />
                 Conflict
+              </span>
+            )}
+            {previewOps.length > 0 && (
+              <span className="inline-flex items-center gap-1.5 font-medium text-emerald-600 dark:text-emerald-400">
+                <span className="h-2.5 w-2.5 rounded-sm border border-dashed border-emerald-500 bg-emerald-500/20" />
+                Proposed
               </span>
             )}
           </div>
@@ -228,6 +287,8 @@ export function WeekGrid({
                         const height = Math.max(24, (clampedEnd - clampedStart) * HOUR_HEIGHT - 2);
                         const widthPct = 100 / totalCols;
                         const leftPct = col * widthPct;
+                        const isBeingMoved = movedEventIds.has(ev.id);
+                        const isBeingDeleted = deletedEventIds.has(ev.id);
 
                         return (
                           <button
@@ -245,11 +306,15 @@ export function WeekGrid({
                             }}
                             className={cn(
                               "animate-fade-in absolute z-10 overflow-hidden rounded-lg border px-1.5 py-1 text-left text-xs shadow-sm transition-all duration-150 hover:z-20 hover:shadow-md active:scale-[0.99]",
-                              hasConflict
-                                ? "border-rose-500 bg-rose-50/95 text-rose-950 ring-1 ring-rose-500/40 dark:border-rose-500 dark:bg-rose-950/90 dark:text-rose-100"
-                                : ev.is_fixed
-                                  ? "border-amber-300/80 bg-amber-50/95 text-amber-950 dark:border-amber-700/60 dark:bg-amber-950/80 dark:text-amber-100"
-                                  : "border-indigo-300/80 bg-indigo-50/95 text-indigo-950 dark:border-indigo-700/60 dark:bg-indigo-950/85 dark:text-indigo-100"
+                              isBeingDeleted
+                                ? "border-dashed border-rose-500 bg-rose-50/70 text-rose-800 line-through opacity-65 dark:bg-rose-950/60 dark:text-rose-300"
+                                : isBeingMoved
+                                  ? "border-dashed border-slate-400 bg-slate-100/70 text-slate-600 line-through opacity-55 dark:border-slate-600 dark:bg-slate-800/60 dark:text-slate-400"
+                                  : hasConflict
+                                    ? "border-rose-500 bg-rose-50/95 text-rose-950 ring-1 ring-rose-500/40 dark:border-rose-500 dark:bg-rose-950/90 dark:text-rose-100"
+                                    : ev.is_fixed
+                                      ? "border-amber-300/80 bg-amber-50/95 text-amber-950 dark:border-amber-700/60 dark:bg-amber-950/80 dark:text-amber-100"
+                                      : "border-indigo-300/80 bg-indigo-50/95 text-indigo-950 dark:border-indigo-700/60 dark:bg-indigo-950/85 dark:text-indigo-100"
                             )}
                           >
                             <div className="flex items-center gap-1 font-semibold leading-tight">
@@ -257,6 +322,8 @@ export function WeekGrid({
                                 <AlertTriangle className="h-3 w-3 shrink-0 text-rose-600 dark:text-rose-400" />
                               ) : ev.is_fixed ? (
                                 <Lock className="h-3 w-3 shrink-0 text-amber-600 dark:text-amber-400" />
+                              ) : ev.source === "ai" ? (
+                                <Sparkles className="h-3 w-3 shrink-0 text-indigo-500 dark:text-indigo-400" />
                               ) : null}
                               <span className="truncate">{ev.title}</span>
                               {ev.recurrence === "weekly" && (
@@ -275,6 +342,42 @@ export function WeekGrid({
                         );
                       }
                     )}
+
+                    {/* Plan Review Ghost Preview Blocks */}
+                    {(ghostsByDay.get(dateKey) ?? []).map((ghost) => {
+                      const s = new Date(ghost.start);
+                      const e = new Date(ghost.end);
+                      const startDec = s.getHours() + s.getMinutes() / 60;
+                      const endDec = e.getHours() + e.getMinutes() / 60;
+                      const clampedStart = Math.max(START_HOUR, startDec);
+                      const clampedEnd = Math.min(
+                        END_HOUR,
+                        Math.max(clampedStart + 0.5, endDec)
+                      );
+                      const top = (clampedStart - START_HOUR) * HOUR_HEIGHT;
+                      const height = Math.max(24, (clampedEnd - clampedStart) * HOUR_HEIGHT - 2);
+
+                      return (
+                        <div
+                          key={ghost.key}
+                          style={{ top: top + 1, height, left: "3px", right: "3px" }}
+                          className="animate-fade-in pointer-events-none absolute z-20 overflow-hidden rounded-lg border-2 border-dashed border-emerald-500 bg-emerald-50/90 px-2 py-1 text-left text-xs text-emerald-950 shadow-md dark:border-emerald-400 dark:bg-emerald-950/85 dark:text-emerald-100"
+                        >
+                          <div className="flex items-center gap-1 font-semibold leading-tight">
+                            <Sparkles className="h-3 w-3 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                            <span className="truncate">
+                              {ghost.kind === "create" ? "+ " : "→ "}
+                              {ghost.title}
+                            </span>
+                          </div>
+                          {height >= 36 && (
+                            <div className="mt-0.5 truncate text-[10px] opacity-80">
+                              {formatTimeShort(ghost.start)} – {formatTimeShort(ghost.end)}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 );
               })}

@@ -49,12 +49,13 @@ class CalendarEventSerializer(serializers.ModelSerializer):
             "start",
             "end",
             "is_fixed",
+            "source",
             "recurrence",
             "recurrence_until",
             "created_at",
             "updated_at",
         )
-        read_only_fields = ("id", "created_at", "updated_at")
+        read_only_fields = ("id", "source", "created_at", "updated_at")
 
     def validate_task_id(self, task: Task | None) -> Task | None:
         if task is not None:

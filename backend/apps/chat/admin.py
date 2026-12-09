@@ -21,8 +21,16 @@ class ChatMessageAdmin(admin.ModelAdmin):
 
 @admin.register(PlanProposal)
 class PlanProposalAdmin(admin.ModelAdmin):
-    list_display = ("id", "user", "status", "created_at", "resolved_at")
-    list_filter = ("status",)
+    list_display = (
+        "id",
+        "user",
+        "status",
+        "decision",
+        "model_version",
+        "created_at",
+        "resolved_at",
+    )
+    list_filter = ("status", "decision")
 
 
 @admin.register(TaskOutcomeLog)

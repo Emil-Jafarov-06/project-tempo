@@ -12,17 +12,24 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 
 import { AppShell } from "@/components/app-shell";
 import { useAuth } from "@/components/auth-provider";
 import { ChatPanel } from "@/components/calendar/chat-panel";
 import { useChat } from "@/components/chat-provider";
-import { deleteMemory, listMemories, updateProfile } from "@/lib/api";
+import {
+  deleteMemory,
+  listMemories,
+  resolvePlanProposal,
+  updateProfile,
+} from "@/lib/api";
 import { getWeekStart, toDateKey } from "@/lib/date";
 import { cn } from "@/lib/utils";
 
 export default function ChatPage() {
+  const router = useRouter();
   const { profile, setProfileState } = useAuth();
   const {
     conversations,
@@ -65,6 +72,16 @@ export default function ChatPage() {
     mutationFn: (memoryId: string) => deleteMemory(memoryId),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["memories"] });
+    },
+  });
+
+  const resolvePlanMutation = useMutation({
+    mutationFn: ({ planId, action }: { planId: string; action: "approve" | "decline" }) =>
+      resolvePlanProposal(planId, action),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["plan-proposals"] });
+      void queryClient.invalidateQueries({ queryKey: ["calendar-events"] });
+      void queryClient.invalidateQueries({ queryKey: ["chat-messages"] });
     },
   });
 
@@ -253,8 +270,18 @@ export default function ChatPage() {
               isLoading={messagesLoading}
               isSending={isSending}
               error={chatError}
+              resolvingPlanId={
+                resolvePlanMutation.isPending ? resolvePlanMutation.variables?.planId ?? null : null
+              }
               onSend={(text) => sendMessage(text, weekStartKey)}
               onClear={clearActiveConversation}
+              onReviewPlan={() => router.push("/calendar")}
+              onQuickApprovePlan={(planId) =>
+                resolvePlanMutation.mutate({ planId, action: "approve" })
+              }
+              onQuickDeclinePlan={(planId) =>
+                resolvePlanMutation.mutate({ planId, action: "decline" })
+              }
               onDismissError={dismissError}
             />
           </section>

@@ -35,6 +35,7 @@ export interface CalendarEvent {
   start: string; // ISO-8601 tz-aware datetime
   end: string; // ISO-8601 tz-aware datetime
   is_fixed: boolean;
+  source?: "manual" | "ai";
   recurrence?: EventRecurrence;
   recurrence_until?: string | null; // YYYY-MM-DD inclusive
 }
@@ -166,13 +167,23 @@ export interface CalendarEventCreatePayload {
 export type CalendarEventUpdatePayload = Partial<CalendarEventCreatePayload>;
 
 export type PlanProposalStatus = "pending" | "accepted" | "rejected";
+export type PlanDecision = "pending" | "approved" | "edited" | "declined";
 
 export interface PlanProposal {
   id: string;
   operations: PlanOperation[];
+  final_operations?: PlanOperation[];
   status: PlanProposalStatus;
+  decision?: PlanDecision;
+  model_version?: string;
+  request_id?: string;
   created_at: string;
   resolved_at: string | null;
+}
+
+export interface ResolvePlanResponse {
+  proposal: PlanProposal;
+  applied_count: number;
 }
 
 export interface Conversation {

@@ -54,6 +54,10 @@ class CalendarEvent(models.Model):
         NONE = "none", "None"
         WEEKLY = "weekly", "Weekly"
 
+    class Source(models.TextChoices):
+        MANUAL = "manual", "Manual"
+        AI = "ai", "AI"
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -71,6 +75,11 @@ class CalendarEvent(models.Model):
     start = models.DateTimeField()
     end = models.DateTimeField()
     is_fixed = models.BooleanField(default=False)
+    source = models.CharField(
+        max_length=16,
+        choices=Source.choices,
+        default=Source.MANUAL,
+    )
     recurrence = models.CharField(
         max_length=16,
         choices=Recurrence.choices,

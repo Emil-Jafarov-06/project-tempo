@@ -3,6 +3,7 @@ from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from django.db.models import Q
+from django.utils import timezone
 from rest_framework import viewsets
 from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import IsAuthenticated
@@ -128,3 +129,34 @@ class CalendarEventViewSet(viewsets.ModelViewSet):
 
     def perform_create(self, serializer):
         serializer.save(user=self.request.user)
+
+    def perform_destroy(self, instance: CalendarEvent):
+        from apps.chat.models import PlanProposal
+
+        deleted_id = str(instance.id)
+        instance.delete()
+
+        # Prune or dismiss any pending AI plan proposals targeting this deleted event
+        pending = PlanProposal.objects.filter(
+            user=self.request.user,
+            status=PlanProposal.Status.PENDING,
+        )
+        for proposal in pending:
+            remaining = [
+                op
+                for op in (proposal.operations or [])
+                if str(op.get("event_id") or "") != deleted_id
+            ]
+            if len(remaining) == len(proposal.operations or []):
+                continue
+            if not remaining:
+                proposal.status = PlanProposal.Status.REJECTED
+                proposal.decision = PlanProposal.Decision.DECLINED
+                proposal.final_operations = []
+                proposal.resolved_at = timezone.now()
+                proposal.save(
+                    update_fields=["status", "decision", "final_operations", "resolved_at"]
+                )
+            else:
+                proposal.operations = remaining
+                proposal.save(update_fields=["operations"])

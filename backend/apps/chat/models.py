@@ -61,12 +61,18 @@ class ChatMessage(models.Model):
 
 
 class PlanProposal(models.Model):
-    """Pending or resolved schedule proposal returned by ai-service."""
+    """Pending or resolved schedule proposal + Feedback Logger preference pair."""
 
     class Status(models.TextChoices):
         PENDING = "pending", "Pending"
         ACCEPTED = "accepted", "Accepted"
         REJECTED = "rejected", "Rejected"
+
+    class Decision(models.TextChoices):
+        PENDING = "pending", "Pending"
+        APPROVED = "approved", "Approved"
+        EDITED = "edited", "Edited"
+        DECLINED = "declined", "Declined"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     user = models.ForeignKey(
@@ -82,11 +88,19 @@ class PlanProposal(models.Model):
         related_name="plan_proposal",
     )
     operations = models.JSONField(default=list)
+    final_operations = models.JSONField(default=list, blank=True)
     status = models.CharField(
         max_length=16,
         choices=Status.choices,
         default=Status.PENDING,
     )
+    decision = models.CharField(
+        max_length=16,
+        choices=Decision.choices,
+        default=Decision.PENDING,
+    )
+    model_version = models.CharField(max_length=120, blank=True, default="")
+    request_id = models.CharField(max_length=64, blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)
     resolved_at = models.DateTimeField(null=True, blank=True)
 

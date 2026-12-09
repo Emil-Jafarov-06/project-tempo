@@ -11,10 +11,13 @@ import type {
   HealthResponse,
   LoginPayload,
   MemoriesResponse,
+  PlanOperation,
+  PlanProposal,
   Profile,
   ProfileUpdatePayload,
   RegisterPayload,
   RegisterResponse,
+  ResolvePlanResponse,
   SendMessageResponse,
   Task,
   TaskCreatePayload,
@@ -363,6 +366,30 @@ export function deleteMemory(memoryId: string): Promise<void> {
   return apiFetch<void>(
     `/api/memories/${encodeURIComponent(memoryId)}/`,
     { method: "DELETE" },
+    { auth: true }
+  );
+}
+
+// ------------------------------------------------------------------ Plan Review
+
+export function listPlanProposals(status?: string): Promise<PlanProposal[]> {
+  const query = status ? `?status=${encodeURIComponent(status)}` : "";
+  return apiFetch<PlanProposal[]>(`/api/plans/${query}`, {}, { auth: true });
+}
+
+export function resolvePlanProposal(
+  planId: string,
+  action: "approve" | "decline",
+  operations?: PlanOperation[]
+): Promise<ResolvePlanResponse> {
+  return apiFetch<ResolvePlanResponse>(
+    `/api/plans/${encodeURIComponent(planId)}/resolve/`,
+    {
+      method: "POST",
+      body: JSON.stringify(
+        operations !== undefined ? { action, operations } : { action }
+      ),
+    },
     { auth: true }
   );
 }

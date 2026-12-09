@@ -13,7 +13,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from uuid import UUID
 
-from app import jobs, planner, router
+from app import jobs, metrics, planner, router
 from app.context import build_context, build_router_context
 from app.llm import LLMOutputError, OllamaClient
 from app.mock import mock_respond
@@ -107,10 +107,12 @@ async def make_plan(req: MessageRequest, llm: OllamaClient) -> PlanResult:
         if plan is not None:
             errors = validate(plan, req)
             if not errors:
+                await metrics.record_plan_outcome("valid" if attempt == 1 else "repaired")
                 return PlanResult(plan, proposal.reply, None)
         if attempt == 1:
             log.info("plan rejected with %d error(s), repairing", len(errors))
 
     # Picked up by monitoring ("Scheduling errors" alert). Only a count is logged, never user text.
     log.warning("scheduling_failed after repair: %d error(s)", len(errors))
+    await metrics.record_plan_outcome("rejected", errors)
     return PlanResult(None, FAILED_REPLY, FAILED_REPLY, rejections=tuple(errors))

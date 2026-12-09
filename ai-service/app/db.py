@@ -32,6 +32,17 @@ CREATE TABLE IF NOT EXISTS ai.llm_calls (
     json_valid  boolean,                -- null for calls that don't return JSON (embeddings)
     tokens      integer
 );
+CREATE INDEX IF NOT EXISTS llm_calls_created ON ai.llm_calls (created_at);
+
+-- One row per plan request: valid on the first try, repaired in the second round, or rejected.
+-- reasons holds short codes only (see app/reasons.py), never validator messages.
+CREATE TABLE IF NOT EXISTS ai.plan_outcomes (
+    id          bigserial PRIMARY KEY,
+    created_at  timestamptz NOT NULL DEFAULT now(),
+    outcome     text        NOT NULL,   -- valid | repaired | rejected
+    reasons     text[]      NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS plan_outcomes_created ON ai.plan_outcomes (created_at);
 
 -- Background work waiting to run, e.g. facts for the Memory Manager.
 CREATE TABLE IF NOT EXISTS ai.jobs (

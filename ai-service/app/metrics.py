@@ -1,4 +1,4 @@
-"""Metrics about LLM calls, stored in ai.llm_calls.
+"""Metrics about LLM calls (ai.llm_calls) and plan outcomes (ai.plan_outcomes).
 
 The LLM client doesn't know this module exists: it only receives a
 "recorder" function when it is created (see main.py). That keeps the
@@ -9,6 +9,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from app import db
+from app.reasons import reason_codes
 
 
 @dataclass(frozen=True)
@@ -38,4 +39,15 @@ async def record_llm_call(call: LLMCall) -> None:
         call.ok,
         call.json_valid,
         call.tokens,
+    )
+
+
+async def record_plan_outcome(outcome: str, errors=()) -> None:
+    """Save how a plan request ended: "valid", "repaired" or "rejected".
+
+    `errors` are the validator's messages; only short reason codes are stored.
+    Never raises: monitoring must not break a user request.
+    """
+    await db.execute(
+        "INSERT INTO ai.plan_outcomes (outcome, reasons) VALUES ($1, $2)", outcome, reason_codes(errors)
     )

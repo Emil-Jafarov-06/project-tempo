@@ -42,6 +42,7 @@ DEPENDENCY_ALERTS = {
 HEARTBEAT_ALERTS = {
     "worker": "Tempo background worker stalled. No heartbeat for 2 minutes.",
     "alert_manager": "Tempo Alert Manager is not running, so rule alerts are silent.",
+    "ai_worker": "Tempo AI worker stalled. Chat facts are not being turned into memories.",
 }
 SERVICE_NAMES = {"backend": "Tempo backend", "ai-service": "Tempo AI service"}
 
@@ -208,7 +209,12 @@ class Watchdog:
 
         postgres_ok = True
         for dependency, message in DEPENDENCY_ALERTS.items():
-            results = [r["checks"][dependency] for r in readings if dependency in r["checks"]]
+            # In mock mode the AI service answers with canned replies and needs no Qdrant or Ollama,
+            # so only PostgreSQL is required there (otherwise every dev run without a GPU would alert).
+            results = [
+                r["checks"][dependency] for r in readings
+                if dependency in r["checks"] and not (r.get("mode") == "mock" and dependency != "postgres")
+            ]  # fmt: skip
             if not results:
                 continue
             bad = [r for r in results if not is_ok(r)]

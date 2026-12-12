@@ -98,6 +98,20 @@ def test_dependency_down_uses_the_ready_body(h):
     assert h.sent[-1] == "[RESOLVED] qdrant is reachable again."
 
 
+def test_mock_mode_does_not_require_qdrant_or_ollama(h):
+    h.world.responses["http://ai/health/ready"] = (
+        503, {"mode": "mock", "checks": {"postgres": "ok", "qdrant": "down", "ollama": "down"}})  # fmt: skip
+    h.tick(5)
+    assert h.sent == []
+
+
+def test_mock_mode_still_requires_postgres(h):
+    h.world.responses["http://ai/health/ready"] = (
+        503, {"mode": "mock", "checks": {"postgres": "down", "qdrant": "down", "ollama": "down"}})  # fmt: skip
+    h.tick(3)
+    assert h.sent == ["[ALERT] Tempo database is unavailable. Check PostgreSQL connectivity."]
+
+
 def test_missing_model_reason_is_included(h):
     h.world.responses["http://ai/health/ready"] = (
         503, {"checks": {"postgres": "ok", "qdrant": "ok", "ollama": "missing model: bge-m3"}})  # fmt: skip
@@ -140,6 +154,16 @@ def test_stale_worker_heartbeat_alerts_but_only_while_postgres_is_up():
     ready["checks"]["postgres"] = {"ok": False}
     h.tick(5)
     assert not any("Alert Manager" in m for m in h.sent)
+
+
+def test_stale_ai_worker_heartbeat_alerts():
+    h = Harness(targets={"backend": "http://be"})
+    h.world.responses["http://be/health/live"] = (200, {"status": "ok"})
+    ready = {"checks": {"postgres": {"ok": True}},
+             "info": {"worker_age_s": 20, "alert_manager_age_s": 20, "ai_worker_age_s": 400}}  # fmt: skip
+    h.world.responses["http://be/health/ready"] = (200, ready)
+    h.tick(3)
+    assert h.sent == ["[ALERT] Tempo AI worker stalled. Chat facts are not being turned into memories."]
 
 
 def test_low_disk_is_a_warning_sent_immediately_and_resolves(h):

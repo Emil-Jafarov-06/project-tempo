@@ -66,6 +66,17 @@ services:
       ai-service:
         condition: service_started
 
+  # Health Watchdog: separate on purpose, so it still alerts when the backend or the worker is down.
+  watchdog:
+    build: ./monitoring/watchdog
+    restart: unless-stopped
+    environment:
+      AI_URL: http://ai-service:8001
+      # Only the Telegram settings: the Watchdog does not get AI_INTERNAL_TOKEN or the database password.
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+    # No depends_on on purpose: it must keep running when everything else is down.
+
   frontend:
     build:
       context: ./frontend

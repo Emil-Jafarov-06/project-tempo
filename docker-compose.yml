@@ -3,6 +3,11 @@
 # Default (mock AI, no GPU required):
 #   docker compose up -d --build
 #
+# Real AI (needs an NVIDIA GPU; first time: docker compose exec ollama ollama pull qwen3.5:9b / bge-m3):
+#   AI_MODE=live docker compose --profile live up -d --build
+#   (PowerShell: $env:AI_MODE="live"; docker compose --profile live up -d --build)
+#   adds Ollama, Qdrant and the AI worker, which turns chat facts into memories.
+#
 # Services:
 #   - Frontend (Next.js):  http://localhost:3000
 #   - Backend (Django):    http://localhost:8000/api/docs/
@@ -69,5 +74,47 @@ services:
     depends_on:
       - backend
 
+  # ------------------------------------------------------------ live AI only (--profile live)
+
+  ai-worker:
+    build: ./ai-service
+    command: ["python", "-m", "app.worker"]
+    profiles: ["live"]
+    environment:
+      AI_DATABASE_URL: postgresql://tempo:tempo@postgres:5432/tempo
+      AI_OLLAMA_URL: http://ollama:11434
+      AI_QDRANT_URL: http://qdrant:6333
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  ollama:
+    image: ollama/ollama
+    profiles: ["live"]
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama:/root/.ollama
+    environment:
+      OLLAMA_KEEP_ALIVE: 30m
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+  qdrant:
+    image: qdrant/qdrant
+    profiles: ["live"]
+    ports:
+      - "6333:6333"
+    volumes:
+      - qdrant:/qdrant/storage
+
 volumes:
   pgdata:
+  qdrant:
+  ollama:
+    name: ollama   # the same volume the ai-service compose uses, so downloaded models are reused

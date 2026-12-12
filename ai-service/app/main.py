@@ -17,12 +17,19 @@ from uuid import UUID
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 
-from app import db, health, memory_access, metrics, pipeline
+from app import db, health, jobs, memory_access, metrics, pipeline
 from app.config import Settings, get_settings
 from app.llm import LLMError, OllamaClient
 from app.memory_access import MemoryUnavailable
 from app.mock import mock_respond
-from app.schemas import MemoryOut, MessageRequest, MessageResponse
+from app.router import Fact
+from app.schemas import (
+    DerivedMemoriesRequest,
+    DerivedMemoriesResponse,
+    MemoryOut,
+    MessageRequest,
+    MessageResponse,
+)
 from app.vectors import QdrantStore, VectorStoreError
 
 settings = get_settings()
@@ -40,6 +47,7 @@ async def lifespan(app: FastAPI):
         embed_model=settings.embed_model,
         timeout_seconds=settings.llm_timeout_seconds,
         context_tokens=settings.llm_context_tokens,
+        max_output_tokens=settings.llm_max_output_tokens,
         recorder=metrics.record_llm_call,
     )
     app.state.vectors = QdrantStore(
@@ -123,6 +131,26 @@ async def post_message(body: MessageRequest, request: Request) -> MessageRespons
 
 
 # ------------------------------------------------------------------ memories
+
+
+@app.post(
+    "/v1/memories/derived",
+    status_code=202,
+    response_model=DerivedMemoriesResponse,
+    dependencies=[Depends(check_token)],
+)
+async def post_derived_memories(body: DerivedMemoriesRequest) -> DerivedMemoriesResponse:
+    """Strong patterns from the Analyzer, as sentences. The Memory Manager stores them in the background.
+
+    A matching candidate memory is promoted to active; an already known one gains evidence.
+    """
+    if settings.mode == "mock":  # nothing is stored in mock mode
+        return DerivedMemoriesResponse(queued=len(body.facts))
+    facts = [Fact(f.text, f.type, f.importance, f.expires_at) for f in body.facts]
+    queued = await jobs.enqueue_facts(body.user_id, facts, source="derived")
+    if queued == 0:
+        raise HTTPException(status_code=503, detail="memory temporarily unavailable")
+    return DerivedMemoriesResponse(queued=queued)
 
 
 @app.get("/v1/users/{user_id}/memories", response_model=list[MemoryOut], dependencies=[Depends(check_token)])

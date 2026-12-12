@@ -63,6 +63,6 @@ def test_memories_section_when_given(req):
 
     remembered = [Memory(uuid4(), req.user_id, "Tired after the gym", "habit", "medium", "active")]
     text = build_context(req, remembered).text
-    assert "What you know about this user (from earlier conversations):" in text
-    assert "- Tired after the gym (habit)" in text
+    assert "What you know about this user (check every block against it):" in text
+    assert text.endswith("- Tired after the gym (habit)")  # last, closest to the request
     assert "What you know" not in build_context(req).text

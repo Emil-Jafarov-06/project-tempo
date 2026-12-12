@@ -12,7 +12,7 @@ import logging
 from datetime import datetime, timezone
 from uuid import UUID
 
-from app import db, memories
+from app import db, memories, metrics
 from app.llm import LLMError, OllamaClient
 from app.memories import Memory
 from app.vectors import QdrantStore, VectorStoreError
@@ -20,7 +20,7 @@ from app.vectors import QdrantStore, VectorStoreError
 log = logging.getLogger("ai.memory")
 
 MAX_RECALLED = 8  # keeps the Planner prompt short
-MIN_RELEVANCE = 0.35  # similarity below this is noise
+MIN_RELEVANCE = 0.55
 IMPORTANCE_WEIGHT = {"high": 1.0, "medium": 0.8, "low": 0.6}
 
 
@@ -79,6 +79,7 @@ async def forget_memory(user_id: UUID, memory_id: UUID, vectors: QdrantStore) ->
         await vectors.delete([memory_id])
     except VectorStoreError as exc:  # the row is gone, so the vector can never be used; logged for cleanup
         log.warning("memory deleted but vector not removed: %s", exc)
+    await metrics.record_memory_op("forget")
     return True
 
 

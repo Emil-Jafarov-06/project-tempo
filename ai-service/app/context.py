@@ -66,13 +66,13 @@ def build_context(req: MessageRequest, memories: list[Memory] | None = None) -> 
     lines += ["", "Free time (events and breaks already removed):"]
     lines += _free_time_lines(req, tz) or ["(none left this week)"]
 
-    if memories:
-        lines += ["", "What you know about this user (from earlier conversations):"]
-        lines += [f"- {m.text} ({m.type})" for m in memories]
-
     history = _history_lines(req)
     if history:
         lines += ["", "What this user's history shows:", *history]
+
+    if memories:
+        lines += ["", "What you know about this user (check every block against it):"]
+        lines += [f"- {m.text} ({m.type})" for m in memories]
 
     ctx.text = "\n".join(lines)
     return ctx
@@ -168,6 +168,7 @@ class RouterContext:
     timezone: ZoneInfo
     today: date
     task_ids: dict[str, UUID] = field(default_factory=dict)  # "T1" -> task UUID
+    task_titles: dict[str, str] = field(default_factory=dict)  # "T1" -> "Reading - Chapter 4"
 
 
 def build_router_context(req: MessageRequest) -> RouterContext:
@@ -182,6 +183,7 @@ def build_router_context(req: MessageRequest) -> RouterContext:
     tasks = req.tasks[:MAX_TASKS]
     ctx = RouterContext(text="", timezone=tz, today=today)
     ctx.task_ids = {f"T{i}": t.id for i, t in enumerate(tasks, 1)}
+    ctx.task_titles = {f"T{i}": t.title for i, t in enumerate(tasks, 1)}
 
     # A small date table lets the model turn "yesterday" or "on Friday" into a date without arithmetic.
     days = [today + timedelta(days=offset) for offset in range(-7, 8)]

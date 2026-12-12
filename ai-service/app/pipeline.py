@@ -10,11 +10,12 @@ and the Planner only when a schedule change was requested.
 """
 
 import logging
+import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from uuid import UUID
 
-from app import jobs, planner, router
+from app import jobs, metrics, planner, router
 from app.context import build_context, build_router_context
 from app.llm import LLMOutputError, OllamaClient
 from app.memory_access import recall
@@ -30,6 +31,8 @@ FAILED_REPLY = (
     "I couldn't find a schedule that fits all your constraints. "
     "Could you free up some time or relax a deadline?"
 )
+QUOTED = re.compile(r"'([^']+)'")
+LABEL = re.compile(r" ?\(?\b[ET]\d{1,2}\b\)?")
 
 # How facts are saved. main.py uses jobs.enqueue_facts; tests pass a fake.
 SaveFacts = Callable[[UUID, list[Fact]], Awaitable[None]]
@@ -108,14 +111,55 @@ async def make_plan(req: MessageRequest, llm: OllamaClient, vectors: QdrantStore
 
         plan, errors = planner.to_plan(proposal, ctx, req)
         if plan is None and not errors:  # the model chose to change nothing, and explained why
-            return PlanResult(None, proposal.reply, proposal.reply)
+            await metrics.record_plan_outcome("no_change")
+            reply = plain(proposal.reply)
+            return PlanResult(None, reply, reply)
         if plan is not None:
             errors = validate(plan, req)
             if not errors:
-                return PlanResult(plan, proposal.reply, None)
+                await metrics.record_plan_outcome("ok" if attempt == 1 else "repaired")
+                # The model wrote its reply before code placed the blocks; if code moved one, it may be wrong.
+                reply = planner.RELAXED_REPLY if planner.relaxed(plan) else plain(proposal.reply)
+                # Reasons are shown in Plan Review too: "(T2)" leaked into them in the eval.
+                plan = Plan(
+                    operations=[op.model_copy(update={"reason": plain(op.reason)}) for op in plan.operations]
+                )
+                return PlanResult(plan, reply, None)
         if attempt == 1:
             log.info("plan rejected with %d error(s), repairing", len(errors))
 
-    # Picked up by monitoring ("Scheduling errors" alert). Only a count is logged, never user text.
     log.warning("scheduling_failed after repair: %d error(s)", len(errors))
-    return PlanResult(None, FAILED_REPLY, FAILED_REPLY, rejections=tuple(errors))
+    await metrics.record_plan_outcome("rejected", errors)
+    reply = explain_failure(errors)
+    return PlanResult(None, reply, reply, rejections=tuple(errors))
+
+
+def plain(reply: str) -> str:
+    """Remove internal markers the prompt forbids but a small model sometimes writes anyway."""
+    return LABEL.sub("", reply.replace("[FIXED]", "fixed")).strip()
+
+
+def explain_failure(errors: list[str]) -> str:
+    """Tell the user the real reason a plan failed (a deadline, a full day, a fixed event).
+
+    The errors were written for the repair round; the ones a user can act on are turned into a reply.
+    Labels like "E1" and other model-facing errors never reach the user.
+    """
+
+    def title(error: str) -> str:
+        found = QUOTED.search(error)
+        return found.group(1) if found else "this"
+
+    for error in errors:
+        if "deadline" in error:
+            return (
+                f"There isn't enough free time for '{title(error)}' before its deadline. "
+                "Could you free up some time before then, or move the deadline?"
+            )
+    for error in errors:
+        if error.startswith("No free"):
+            return f"I couldn't fit everything in: {error} Could you free up some time or pick another day?"
+    for error in errors:
+        if "[FIXED]" in error or "fixed event" in error:
+            return f"'{title(error)}' is a fixed event, so I can't change it. I can plan around it instead."
+    return FAILED_REPLY

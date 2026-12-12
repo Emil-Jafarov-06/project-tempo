@@ -70,8 +70,6 @@ def build_context(req: MessageRequest, memories: list[Memory] | None = None) -> 
     if history:
         lines += ["", "What this user's history shows:", *history]
 
-    # Last, right before the request: the 8B model follows what is closest to it (measured: 2/4 plans
-    # respected "no study right after the gym" with this section last, 1/4 with it before the history).
     if memories:
         lines += ["", "What you know about this user (check every block against it):"]
         lines += [f"- {m.text} ({m.type})" for m in memories]

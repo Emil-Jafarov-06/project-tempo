@@ -20,8 +20,6 @@ from app.vectors import QdrantStore, VectorStoreError
 log = logging.getLogger("ai.memory")
 
 MAX_RECALLED = 8  # keeps the Planner prompt short
-# Measured with bge-m3: unrelated requests ~0.49, a related one 0.596 ("Plan a gym session and my reading"
-# vs "exhausted after the gym"), so 0.55 keeps related memories and drops noise.
 MIN_RELEVANCE = 0.55
 IMPORTANCE_WEIGHT = {"high": 1.0, "medium": 0.8, "low": 0.6}
 

@@ -18,14 +18,10 @@ from app.llm import OllamaClient
 from app.scheduler import Part, Slot, SlotFinder
 from app.schemas import CreateOp, DeleteOp, MessageRequest, MoveOp, Operation, Plan
 
-PROMPT_VERSION = "planner-v7"  # bump when prompts/planner.md changes, never edit an old version silently
+PROMPT_VERSION = "planner-v7"
 SYSTEM_PROMPT = (Path(__file__).parent / "prompts" / "planner.md").read_text(encoding="utf-8")
 DEFAULT_MINUTES = 60
 
-# Words that name each part of the day (English, Azerbaijani, Russian). Whether the user's own message names
-# the block's part decides keep_part, not the model's flag: the model sets it when the user said nothing
-# ("gym tomorrow") and forgets it when they did ("gym tomorrow evening"). "sabah" is left out on purpose:
-# in Azerbaijani it means "tomorrow".
 PART_WORDS = {
     "morning": re.compile(r"morning|before work|before lunch|səhər|утр", re.IGNORECASE),
     "afternoon": re.compile(r"afternoon|noon|after lunch|günorta|днём|днем|обед", re.IGNORECASE),

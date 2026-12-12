@@ -32,7 +32,7 @@ FAILED_REPLY = (
     "Could you free up some time or relax a deadline?"
 )
 QUOTED = re.compile(r"'([^']+)'")
-LABEL = re.compile(r" ?\(?\b[ET]\d{1,2}\b\)?")  # E1, (T2): the model's labels, meaningless to the user
+LABEL = re.compile(r" ?\(?\b[ET]\d{1,2}\b\)?")
 
 # How facts are saved. main.py uses jobs.enqueue_facts; tests pass a fake.
 SaveFacts = Callable[[UUID, list[Fact]], Awaitable[None]]

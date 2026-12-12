@@ -31,8 +31,6 @@ log = logging.getLogger("ai.memory")
 
 PROMPT_VERSION = "memory-resolve-v1"
 SYSTEM_PROMPT = (Path(__file__).parent / "prompts" / "memory_resolve.md").read_text(encoding="utf-8")
-# Cosine similarity above which two memories may be "about the same thing" (then the LLM decides).
-# Measured with bge-m3: unrelated sentences ~0.50, paraphrases 0.69-0.83, so 0.80 missed many paraphrases.
 SIMILARITY = 0.70
 MAX_SIMILAR = 3
 TYPE_LABEL = re.compile(r"\s*\((?:constraint|preference|habit|goal)\)")

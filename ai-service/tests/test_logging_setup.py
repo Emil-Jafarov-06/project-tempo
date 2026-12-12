@@ -68,3 +68,4 @@ def test_bad_request_ids_are_replaced():
         new = accept_request_id(bad)
         assert new != bad
         assert len(new) == 32  # uuid4 hex
+        assert len(new) == 32  # uuid4 hex

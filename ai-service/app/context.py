@@ -14,6 +14,7 @@ from datetime import date, datetime, timedelta
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
+from app.memories import Memory
 from app.schemas import MessageRequest, Task
 
 MAX_TASKS = 20  # keeps the prompt within the context budget; most urgent tasks first
@@ -27,7 +28,7 @@ class PlannerContext:
     task_ids: dict[str, UUID] = field(default_factory=dict)  # "T1" -> task UUID
 
 
-def build_context(req: MessageRequest) -> PlannerContext:
+def build_context(req: MessageRequest, memories: list[Memory] | None = None) -> PlannerContext:
     tz = ZoneInfo(req.profile.timezone)
     now = req.now.astimezone(tz)
     events = sorted(req.calendar.events, key=lambda e: e.start)
@@ -68,6 +69,10 @@ def build_context(req: MessageRequest) -> PlannerContext:
     history = _history_lines(req)
     if history:
         lines += ["", "What this user's history shows:", *history]
+
+    if memories:
+        lines += ["", "What you know about this user (check every block against it):"]
+        lines += [f"- {m.text} ({m.type})" for m in memories]
 
     ctx.text = "\n".join(lines)
     return ctx
@@ -163,6 +168,7 @@ class RouterContext:
     timezone: ZoneInfo
     today: date
     task_ids: dict[str, UUID] = field(default_factory=dict)  # "T1" -> task UUID
+    task_titles: dict[str, str] = field(default_factory=dict)  # "T1" -> "Reading - Chapter 4"
 
 
 def build_router_context(req: MessageRequest) -> RouterContext:
@@ -177,6 +183,7 @@ def build_router_context(req: MessageRequest) -> RouterContext:
     tasks = req.tasks[:MAX_TASKS]
     ctx = RouterContext(text="", timezone=tz, today=today)
     ctx.task_ids = {f"T{i}": t.id for i, t in enumerate(tasks, 1)}
+    ctx.task_titles = {f"T{i}": t.title for i, t in enumerate(tasks, 1)}
 
     # A small date table lets the model turn "yesterday" or "on Friday" into a date without arithmetic.
     days = [today + timedelta(days=offset) for offset in range(-7, 8)]

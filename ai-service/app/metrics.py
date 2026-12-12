@@ -1,4 +1,9 @@
-"""Metrics about LLM calls (ai.llm_calls) and plan outcomes (ai.plan_outcomes).
+"""Monitoring data the backend's Alert Manager and Ops Dashboard read: numbers and codes, never user text.
+
+ai.llm_calls     one row per LLM call (latency, ok, JSON valid, tokens)
+ai.plan_outcomes one row per planning request (ok / repaired / rejected / no_change + error codes)
+ai.memory_ops    one row per memory change (add, update, expire, forget, ...)
+ai.heartbeats    when the worker was last alive
 
 The LLM client doesn't know this module exists: it only receives a
 "recorder" function when it is created (see main.py). That keeps the
@@ -9,7 +14,6 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from app import db
-from app.reasons import reason_codes
 
 
 @dataclass(frozen=True)
@@ -42,12 +46,41 @@ async def record_llm_call(call: LLMCall) -> None:
     )
 
 
-async def record_plan_outcome(outcome: str, errors=()) -> None:
-    """Save how a plan request ended: "valid", "repaired" or "rejected".
+REASON_CODES = (
+    ("deadline", "deadline"),
+    ("No free", "no_free_time"),
+    ("[FIXED]", "fixed_event"),
+    ("fixed event", "fixed_event"),
+    ("overlaps", "overlap"),
+    ("leaves less than", "break"),
+    ("outside work hours", "work_hours"),
+    ("in the past", "past"),
+    ("crosses midnight", "midnight"),
+    ("does not exist", "unknown_reference"),
+    ("Unknown", "unknown_reference"),
+    ("more than once", "duplicate_change"),
+    ("not valid JSON", "invalid_json"),
+)
 
-    `errors` are the validator's messages; only short reason codes are stored.
-    Never raises: monitoring must not break a user request.
-    """
+
+def reason_code(error: str) -> str:
+    return next((code for text, code in REASON_CODES if text in error), "other")
+
+
+async def record_plan_outcome(outcome: str, errors: list[str] | tuple[str, ...] = ()) -> None:
+    codes = sorted({reason_code(e) for e in errors})
+    await db.execute("INSERT INTO ai.plan_outcomes (outcome, reasons) VALUES ($1, $2)", outcome, codes)
+
+
+async def record_memory_op(op: str, source: str = "user", count: int = 1) -> None:
+    if count > 0:
+        query = "INSERT INTO ai.memory_ops (op, source) SELECT $1, $2 FROM generate_series(1, $3)"
+        await db.execute(query, op, source, count)
+
+
+async def heartbeat(component: str) -> None:
     await db.execute(
-        "INSERT INTO ai.plan_outcomes (outcome, reasons) VALUES ($1, $2)", outcome, reason_codes(errors)
+        "INSERT INTO ai.heartbeats (component, last_seen) VALUES ($1, now())"
+        " ON CONFLICT (component) DO UPDATE SET last_seen = now()",
+        component,
     )

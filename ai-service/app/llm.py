@@ -42,13 +42,15 @@ class OllamaClient:
         chat_model: str,
         embed_model: str,
         timeout_seconds: float = 60,
-        context_tokens: int = 8192,
+        context_tokens: int = 6144,
+        max_output_tokens: int = 1536,
         recorder: Recorder | None = None,
         transport: httpx.AsyncBaseTransport | None = None,  # tests pass a fake Ollama here
     ) -> None:
         self.chat_model = chat_model
         self.embed_model = embed_model
         self.context_tokens = context_tokens
+        self.max_output_tokens = max_output_tokens
         self._recorder = recorder
         self._http = httpx.AsyncClient(base_url=base_url, timeout=timeout_seconds, transport=transport)
 
@@ -69,7 +71,11 @@ class OllamaClient:
             "format": schema.model_json_schema(),
             "stream": False,
             "think": False,
-            "options": {"temperature": temperature, "num_ctx": self.context_tokens},
+            "options": {
+                "temperature": temperature,
+                "num_ctx": self.context_tokens,
+                "num_predict": self.max_output_tokens,  # cut-off JSON fails validation -> retry/fallback
+            },
         }
         started = time.perf_counter()
         ok, json_valid, tokens = False, False, None

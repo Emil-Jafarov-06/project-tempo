@@ -6,6 +6,7 @@ own simple format (labels, plain dates) and to_result() converts that into
 contract types, dropping anything unusable instead of failing the request.
 """
 
+import re
 from dataclasses import dataclass
 from datetime import date, datetime, time
 from pathlib import Path
@@ -95,10 +96,24 @@ def _event(raw: RouterEvent, ctx: RouterContext) -> DetectedEvent | None:
     day = _parse_date(raw.date)
     if day is None or day > ctx.today:  # an event can't have happened in the future
         return None
-    task_id: UUID | None = ctx.task_ids.get(raw.task or "")
+    task_id: UUID | None = ctx.task_ids.get(raw.task or "") or _task_by_words(raw.task_words, ctx)
     return DetectedEvent(
         task_id=task_id, task_ref=raw.task_words, outcome=raw.outcome, date=day, note=raw.note
     )
+
+
+def _task_by_words(words: str, ctx: RouterContext) -> UUID | None:
+    """The model sometimes leaves out the label: match "the reading" to "Reading - Chapter 4" by title words.
+
+    Only a single clear match counts; two tasks sharing the word means we don't know which one.
+    """
+    said = {w for w in re.findall(r"\w+", words.lower()) if len(w) > 2}
+    found = [
+        ctx.task_ids[label]
+        for label, title in ctx.task_titles.items()
+        if said & {w for w in re.findall(r"\w+", title.lower()) if len(w) > 2}
+    ]
+    return found[0] if len(found) == 1 else None
 
 
 def _fact(raw: RouterFact, ctx: RouterContext) -> Fact | None:

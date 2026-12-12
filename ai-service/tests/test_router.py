@@ -109,3 +109,22 @@ def test_route_sends_prompt_context_and_message(ctx):
     [messages] = llm.calls
     assert messages[0]["content"] == SYSTEM_PROMPT
     assert messages[1]["content"].endswith("Latest user message: hello")
+
+
+def test_missing_label_is_matched_by_title_words(ctx):
+    # live test: "I skipped the reading yesterday" came back with task_words "reading" and no label
+    [e] = to_result(output(events=[event(task=None, task_words="the reading")]), ctx).events
+    assert str(e.task_id) == "33333333-3333-4333-8333-333333333333"
+
+
+def test_title_match_must_be_unambiguous(base_request):
+    base_request["tasks"].append(
+        {
+            **base_request["tasks"][0],
+            "id": "55555555-5555-4555-8555-555555555555",
+            "title": "Reading - Chapter 5",
+        }
+    )
+    ctx = build_router_context(MessageRequest.model_validate(base_request))
+    [e] = to_result(output(events=[event(task=None, task_words="reading")]), ctx).events
+    assert e.task_id is None  # two readings: don't guess

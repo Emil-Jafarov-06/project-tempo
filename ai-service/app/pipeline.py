@@ -32,6 +32,7 @@ FAILED_REPLY = (
     "Could you free up some time or relax a deadline?"
 )
 QUOTED = re.compile(r"'([^']+)'")
+LABEL = re.compile(r" ?\(?\b[ET]\d{1,2}\b\)?")  # E1, (T2): the model's labels, meaningless to the user
 
 # How facts are saved. main.py uses jobs.enqueue_facts; tests pass a fake.
 SaveFacts = Callable[[UUID, list[Fact]], Awaitable[None]]
@@ -111,12 +112,15 @@ async def make_plan(req: MessageRequest, llm: OllamaClient, vectors: QdrantStore
         plan, errors = planner.to_plan(proposal, ctx, req)
         if plan is None and not errors:  # the model chose to change nothing, and explained why
             await metrics.record_plan_outcome("no_change")
-            return PlanResult(None, proposal.reply, proposal.reply)
+            reply = plain(proposal.reply)
+            return PlanResult(None, reply, reply)
         if plan is not None:
             errors = validate(plan, req)
             if not errors:
                 await metrics.record_plan_outcome("ok" if attempt == 1 else "repaired")
-                return PlanResult(plan, proposal.reply, None)
+                # The model wrote its reply before code placed the blocks; if code moved one, it may be wrong.
+                reply = planner.RELAXED_REPLY if planner.relaxed(plan) else plain(proposal.reply)
+                return PlanResult(plan, reply, None)
         if attempt == 1:
             log.info("plan rejected with %d error(s), repairing", len(errors))
 
@@ -124,6 +128,11 @@ async def make_plan(req: MessageRequest, llm: OllamaClient, vectors: QdrantStore
     await metrics.record_plan_outcome("rejected", errors)
     reply = explain_failure(errors)
     return PlanResult(None, reply, reply, rejections=tuple(errors))
+
+
+def plain(reply: str) -> str:
+    """Remove internal markers the prompt forbids but a small model sometimes writes anyway."""
+    return LABEL.sub("", reply.replace("[FIXED]", "fixed")).strip()
 
 
 def explain_failure(errors: list[str]) -> str:

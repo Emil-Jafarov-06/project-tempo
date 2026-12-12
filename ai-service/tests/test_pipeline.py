@@ -4,9 +4,9 @@ import asyncio
 
 import pytest
 
-from app import db, metrics
+from app import db, metrics, planner
 from app.llm import LLMError, LLMOutputError
-from app.pipeline import FAILED_REPLY, explain_failure, make_plan, respond, understand
+from app.pipeline import FAILED_REPLY, explain_failure, make_plan, plain, respond, understand
 from app.schemas import MessageRequest
 from tests.fakes import ScriptedLLM
 
@@ -77,7 +77,7 @@ def test_reschedule_message_uses_router_then_planner(req):
     assert response.events[0].outcome == "missed" and response.events[0].note == "tired after gym"
     assert response.plan.operations[0].op == "move"
     assert response.reply == "Moved it to Friday morning."
-    assert response.model_version == "qwen3:8b+router-v3+planner-v6"
+    assert response.model_version == "qwen3:8b+router-v3+planner-v7"
     [(user_id, facts)] = store.saved
     assert facts[0].text == "Feels too tired to study right after the gym"
     assert len(llm.calls) == 2  # exactly two LLM calls: router + planner
@@ -227,3 +227,33 @@ def test_plan_outcomes_are_recorded(req, outcomes):
 )
 def test_reason_codes_hold_no_user_text(error, code):
     assert metrics.reason_code(error) == code
+
+
+# ------------------------------------------------------------------ replies say only what is true and plain
+
+
+def test_internal_markers_never_reach_the_user():
+    assert (
+        plain("I can't move E2 because it is marked as [FIXED].")
+        == "I can't move because it is marked as fixed."
+    )
+    assert plain("Moved your reading (T1) to Friday.") == "Moved your reading to Friday."
+
+
+def test_reply_is_replaced_when_code_moved_a_block(req):
+    # the model asks for Thursday morning; 117 min doesn't fit there, so code uses later that day
+    asks_morning = {
+        "reply": "Your reading is on Thursday morning.",
+        "operations": [
+            {
+                "op": "schedule",
+                "task": "T1",
+                "minutes": 117,
+                "day": "2026-11-26",
+                "part": "morning",
+                "reason": "Focus.",
+            }
+        ],
+    }
+    result = run(make_plan(req, ScriptedLLM(asks_morning)))
+    assert result.plan is not None and result.reply == planner.RELAXED_REPLY

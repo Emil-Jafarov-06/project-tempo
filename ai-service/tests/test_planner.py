@@ -5,7 +5,7 @@ import asyncio
 import pytest
 
 from app.context import build_context
-from app.planner import PART_OF_DAY, SYSTEM_PROMPT, LLMPlan, propose, to_plan
+from app.planner import SYSTEM_PROMPT, LLMPlan, names_part, propose, relaxed, to_plan
 from app.schemas import CreateOp, DeleteOp, MessageRequest, MoveOp
 from app.validator import validate
 from tests.fakes import ScriptedLLM
@@ -243,19 +243,20 @@ def test_relaxing_never_breaks_a_deadline(req, ctx):
 
 
 @pytest.mark.parametrize(
-    "message, named",
+    "message, part, named",
     [
-        ("Gym in the evening", True),
-        ("move reading to 18:00", True),
-        ("gym at 7pm", True),
-        ("Sabah axşam idman", True),  # Azerbaijani: tomorrow evening sport
-        ("Перенеси на утро", True),  # Russian: move to the morning
-        ("Gym tomorrow", False),
-        ("Plan my week, I have an exam on Friday", False),
+        ("Gym in the evening", "evening", True),
+        ("gym tonight", "evening", True),
+        ("Sabah axşam idman", "evening", True),  # Azerbaijani: tomorrow evening sport
+        ("Перенеси на утро", "morning", True),  # Russian: move to the morning
+        ("Gym in the evening", "morning", False),  # named a part, but not this one
+        ("Gym tomorrow", "evening", False),
+        ("Plan my week, I have an exam on Friday", "morning", False),
+        ("anything", "any", False),
     ],
 )
-def test_part_of_day_words(message, named):
-    assert bool(PART_OF_DAY.search(message)) is named
+def test_names_part(message, part, named):
+    assert names_part(message, part) is named
 
 
 def test_keep_part_is_ignored_when_the_user_named_no_part_of_day(base_request):
@@ -290,7 +291,7 @@ def test_keep_part_is_ignored_when_the_user_named_no_part_of_day(base_request):
     # the model's reason said "evening"; code adds what really happened, so the reason stays true
     assert block.reason == (
         "Evenings suit a workout. Thursday evening was full, "
-        "so I used the first free time on Thursday morning."
+        "so I used the first free time that fits on Thursday."
     )
 
 
@@ -315,3 +316,52 @@ def test_split_blocks_with_the_same_reason_are_numbered(req, ctx):
         "Before the exam. (part 1 of 2)",
         "Before the exam. (part 2 of 2)",
     ]
+
+
+def test_named_part_is_kept_even_if_the_model_forgets_keep_part(base_request):
+    # "Gym tomorrow evening", evening full: the user named the evening, so it isn't moved to the morning
+    base_request["message"] = "Schedule my gym tomorrow evening"
+    base_request["calendar"]["events"].append(
+        {
+            "id": "77777777-7777-4777-8777-777777777777",
+            "title": "Party",
+            "start": "2026-11-26T17:00:00+04:00",
+            "end": "2026-11-26T22:00:00+04:00",
+            "is_fixed": True,
+        }
+    )
+    req = MessageRequest.model_validate(base_request)
+    op = {
+        "op": "schedule",
+        "task": "T2",
+        "minutes": 60,
+        "day": "2026-11-26",
+        "part": "evening",
+        "keep_day": True,
+    }
+    plan, errors = to_plan(llm_plan(op), build_context(req), req)
+    assert plan is None and errors[0].startswith("No free 60 min for 'Gym' on Thu 26 Nov in the evening.")
+
+
+def test_relaxed_plan_is_detected(req, ctx):
+    # 117 min doesn't fit Thursday morning (free 09:00-09:50 and 11:40-12:00), so code uses the afternoon
+    moved = {"op": "schedule", "task": "T1", "minutes": 117, "day": "2026-11-26", "part": "morning"}
+    plan, _ = to_plan(llm_plan(moved), ctx, req)
+    assert plan and relaxed(plan)
+    plan, _ = to_plan(
+        llm_plan({"op": "move", "event": "E1", "day": "2026-11-27", "part": "morning"}), ctx, req
+    )
+    assert not relaxed(plan)
+
+
+@pytest.mark.parametrize("day", ["2026-11-27", "Fri 27 Nov", "Fri 27 Nov 2026", "27 Nov"])
+def test_day_written_like_the_free_time_list_is_accepted(req, ctx, day):
+    plan, errors = to_plan(llm_plan({"op": "move", "event": "E1", "day": day, "part": "morning"}), ctx, req)
+    assert errors == [] and plan.operations[0].start.date().isoformat() == "2026-11-27"
+
+
+def test_day_outside_the_week_is_still_an_error(req, ctx):
+    _, errors = to_plan(
+        llm_plan({"op": "move", "event": "E1", "day": "Fri 4 Dec", "part": "morning"}), ctx, req
+    )
+    assert errors == ["'Reading - Chapter 4': day 'Fri 4 Dec' is not YYYY-MM-DD."]

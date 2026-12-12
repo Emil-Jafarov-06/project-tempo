@@ -66,13 +66,15 @@ def build_context(req: MessageRequest, memories: list[Memory] | None = None) -> 
     lines += ["", "Free time (events and breaks already removed):"]
     lines += _free_time_lines(req, tz) or ["(none left this week)"]
 
-    if memories:
-        lines += ["", "What you know about this user (from earlier conversations):"]
-        lines += [f"- {m.text} ({m.type})" for m in memories]
-
     history = _history_lines(req)
     if history:
         lines += ["", "What this user's history shows:", *history]
+
+    # Last, right before the request: the 8B model follows what is closest to it (measured: 2/4 plans
+    # respected "no study right after the gym" with this section last, 1/4 with it before the history).
+    if memories:
+        lines += ["", "What you know about this user (check every block against it):"]
+        lines += [f"- {m.text} ({m.type})" for m in memories]
 
     ctx.text = "\n".join(lines)
     return ctx

@@ -39,7 +39,7 @@ def test_live_plan(client, auth, base_request, live):
     data = r.json()
     assert data["plan"]["operations"][0]["event_id"] == "22222222-2222-4222-8222-222222222222"
     assert data["plan"]["operations"][0]["start"] == "2026-11-27T09:00:00+04:00"
-    assert data["model_version"] == "qwen3:8b+router-v3+planner-v6"
+    assert data["model_version"] == "qwen3:8b+router-v3+planner-v7"
 
 
 def test_live_outage_returns_503(client, auth, base_request, live):

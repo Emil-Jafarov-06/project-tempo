@@ -74,4 +74,8 @@ def configure_logging(component: str, level: str = "INFO") -> None:
     root.handlers[:] = [handler]
     root.setLevel(level)
     # httpx logs every request URL at INFO; our own request line already covers it.
+<<<<<<< HEAD
     logging.getLogger("httpx").setLevel(logging.WARNING)
+=======
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+>>>>>>> main

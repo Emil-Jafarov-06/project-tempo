@@ -67,4 +67,8 @@ def test_bad_request_ids_are_replaced():
     for bad in (None, "", "has space", "line\nbreak", "x" * 65, '{"forged": true}'):
         new = accept_request_id(bad)
         assert new != bad
+<<<<<<< HEAD
         assert len(new) == 32  # uuid4 hex
+=======
+        assert len(new) == 32  # uuid4 hex
+>>>>>>> main

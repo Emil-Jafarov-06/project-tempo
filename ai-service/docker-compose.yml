@@ -1,6 +1,6 @@
 # AI stack for local development: the AI service plus everything it needs.
-# Later this merges into one docker-compose.yml at the repo root shared with the backend
-# (one Postgres for everyone; the AI service only uses the `ai` schema).
+# The repo-root docker-compose.yml runs the whole product (frontend, backend, AI) with one shared Postgres;
+# use this one when working on the AI service alone.
 #
 #   docker compose up -d                 start everything
 #   docker compose up -d ollama qdrant postgres   only the dependencies (run the app with uvicorn)
@@ -14,6 +14,24 @@ services:
     build: .
     ports:
       - "8001:8001"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      AI_OLLAMA_URL: http://ollama:11434
+      AI_QDRANT_URL: http://qdrant:6333
+      AI_DATABASE_URL: postgresql://tempo:tempo@postgres:5432/tempo
+    depends_on:
+      postgres:
+        condition: service_healthy
+      qdrant:
+        condition: service_started
+      ollama:
+        condition: service_started
+
+  ai-worker:
+    build: .
+    command: ["python", "-m", "app.worker"]   # same image as ai-service, different process
     env_file:
       - path: .env
         required: false

@@ -43,6 +43,8 @@ Writing:
 - "reason": one short, friendly sentence per operation, explaining the choice. It must be TRUE: base it only
   on the user's request, the task's deadline or priority, or the history section ("Mornings are when you
   focus best" only if the history says so). Don't write exact times or dates; the system shows them.
+  When a task is split into several blocks, give each block its own reason (e.g. the first starts early,
+  the last finishes before the deadline) instead of repeating one sentence.
 - "reply": one or two sentences to the user summarising the change, without exact times.
 
 If the request cannot be done within the rules, return no operations and explain why in "reply".

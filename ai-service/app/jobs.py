@@ -45,6 +45,8 @@ async def enqueue_facts(user_id: UUID, facts: list[Fact]) -> None:
 # ------------------------------------------------------------------ worker side
 
 MAX_ATTEMPTS = 3
+RETRY_DELAY_SECONDS = 30  # 30 s after the first failure, 60 s after the second: rides out a restart
+LEASE_MINUTES = 10  # a job still "running" after this belongs to a crashed worker and is taken again
 
 
 @dataclass(frozen=True)
@@ -56,12 +58,18 @@ class Job:
 
 
 async def claim() -> Job | None:
-    """Take the oldest queued job and mark it running. SKIP LOCKED lets several workers run safely."""
+    """Take the oldest due job and mark it running. SKIP LOCKED lets several workers run safely.
+
+    Due means queued and past its retry delay, or running past its lease (the worker died mid-job).
+    """
     rows = await db.fetch(
-        "UPDATE ai.jobs SET status = 'running', attempts = attempts + 1"
-        " WHERE id = (SELECT id FROM ai.jobs WHERE status = 'queued'"
+        "UPDATE ai.jobs SET status = 'running', attempts = attempts + 1,"
+        "                   run_after = now() + make_interval(mins => $1)"
+        " WHERE id = (SELECT id FROM ai.jobs"
+        "             WHERE status IN ('queued', 'running') AND run_after <= now()"
         "             ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1)"
-        " RETURNING id, kind, payload, attempts"
+        " RETURNING id, kind, payload, attempts",
+        LEASE_MINUTES,
     )
     if not rows:
         return None
@@ -74,7 +82,12 @@ async def finish(job: Job) -> None:
 
 
 async def fail(job: Job) -> str:
-    """Put the job back in the queue, or give up after MAX_ATTEMPTS. Returns the new status."""
+    """Queue the job again after a growing delay, or give up after MAX_ATTEMPTS. Returns the new status."""
     status = "queued" if job.attempts < MAX_ATTEMPTS else "failed"
-    await db.execute("UPDATE ai.jobs SET status = $2 WHERE id = $1", job.id, status)
+    await db.execute(
+        "UPDATE ai.jobs SET status = $2, run_after = now() + make_interval(secs => $3) WHERE id = $1",
+        job.id,
+        status,
+        float(RETRY_DELAY_SECONDS * job.attempts),
+    )
     return status

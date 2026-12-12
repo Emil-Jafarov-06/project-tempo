@@ -5,7 +5,7 @@ import asyncio
 import pytest
 
 from app.llm import LLMError, LLMOutputError
-from app.pipeline import FAILED_REPLY, make_plan, respond, understand
+from app.pipeline import FAILED_REPLY, explain_failure, make_plan, respond, understand
 from app.schemas import MessageRequest
 from tests.fakes import ScriptedLLM
 
@@ -76,7 +76,7 @@ def test_reschedule_message_uses_router_then_planner(req):
     assert response.events[0].outcome == "missed" and response.events[0].note == "tired after gym"
     assert response.plan.operations[0].op == "move"
     assert response.reply == "Moved it to Friday morning."
-    assert response.model_version == "qwen3:8b+router-v3+planner-v5"
+    assert response.model_version == "qwen3:8b+router-v3+planner-v6"
     [(user_id, facts)] = store.saved
     assert facts[0].text == "Feels too tired to study right after the gym"
     assert len(llm.calls) == 2  # exactly two LLM calls: router + planner
@@ -120,10 +120,35 @@ def test_invalid_plan_is_repaired(req):
     assert "[FIXED]" in llm.calls[1][-1]["content"]
 
 
-def test_still_invalid_after_repair_gives_friendly_error(req):
+def test_still_invalid_after_repair_explains_the_cause(req):
     result = run(make_plan(req, ScriptedLLM(TOUCHES_FIXED, TOUCHES_FIXED)))
-    assert result.plan is None and result.error == FAILED_REPLY
-    assert "[FIXED]" in result.rejections[0]
+    assert result.plan is None and "[FIXED]" in result.rejections[0]
+    assert result.error == result.reply
+    assert result.reply.startswith("'Algorithms lecture' is a fixed event, so I can't change it.")
+
+
+@pytest.mark.parametrize(
+    "errors, expected",
+    [
+        (
+            [
+                "'Gym' at Fri 27 Nov 18:00-19:00 overlaps 'Party' at Fri 27 Nov 17:00-22:00.",
+                "No free 117 min for 'Reading' before its deadline (Sat 28 Nov 23:59).",
+            ],
+            "There isn't enough free time for 'Reading' before its deadline. "
+            "Could you free up some time before then, or move the deadline?",
+        ),
+        (
+            ["No free 60 min for 'Gym' on Thu 26 Nov in the morning. Free time that day: 11:40-22:00."],
+            "I couldn't fit everything in: No free 60 min for 'Gym' on Thu 26 Nov in the morning. "
+            "Free time that day: 11:40-22:00. Could you free up some time or pick another day?",
+        ),
+        (["Unknown event label 'E9'. Use only labels from the input."], FAILED_REPLY),  # never shown raw
+        (["The previous answer was not valid JSON for the plan format."], FAILED_REPLY),
+    ],
+)
+def test_failure_reply_names_the_real_cause(errors, expected):
+    assert explain_failure(errors) == expected
 
 
 def test_model_declines_with_explanation(req):

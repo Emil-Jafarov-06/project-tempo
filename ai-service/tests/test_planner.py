@@ -5,7 +5,7 @@ import asyncio
 import pytest
 
 from app.context import build_context
-from app.planner import SYSTEM_PROMPT, LLMPlan, propose, to_plan
+from app.planner import PART_OF_DAY, SYSTEM_PROMPT, LLMPlan, propose, to_plan
 from app.schemas import CreateOp, DeleteOp, MessageRequest, MoveOp
 from app.validator import validate
 from tests.fakes import ScriptedLLM
@@ -94,6 +94,7 @@ def test_fixed_event_is_refused_with_a_clear_message(req, ctx):
 
 
 def test_no_room_explains_the_free_time(req, ctx):
+    req = req.model_copy(update={"message": "Gym on Thursday morning"})
     _, errors = to_plan(
         llm_plan(
             {
@@ -119,7 +120,8 @@ def test_deadline_is_respected(req, ctx):
     _, errors = to_plan(
         llm_plan({"op": "schedule", "task": "T1", "day": "2026-11-29", "keep_day": True}), ctx, req
     )
-    assert errors and errors[0].startswith("No free 117 min for 'Reading - Chapter 4' on Sun 29 Nov")
+    # the error names the real cause (the deadline), which the failure reply passes on to the user
+    assert errors == ["No free 117 min for 'Reading - Chapter 4' before its deadline (Sat 28 Nov 23:59)."]
 
 
 def test_invented_or_missing_labels(req, ctx):
@@ -201,6 +203,7 @@ def test_users_part_of_day_is_kept_but_day_is_relaxed(base_request):
             "is_fixed": True,
         }
     )
+    base_request["message"] = "Gym in the evening please"
     req = MessageRequest.model_validate(base_request)
     op = {
         "op": "schedule",
@@ -216,6 +219,7 @@ def test_users_part_of_day_is_kept_but_day_is_relaxed(base_request):
 
 
 def test_nothing_is_relaxed_when_the_user_asked_for_both(req, ctx):
+    req = req.model_copy(update={"message": "Gym on Thursday morning"})
     op = {
         "op": "schedule",
         "task": "T2",
@@ -233,3 +237,81 @@ def test_relaxing_never_breaks_a_deadline(req, ctx):
     # reading (117 min) must end by Sat 28 Nov 23:59; Sunday is not allowed even when relaxing
     plan, _ = to_plan(llm_plan({"op": "schedule", "task": "T1", "day": "2026-11-29"}), ctx, req)
     assert plan.operations[0].end <= req.tasks[0].deadline
+
+
+# ------------------------------------------------------------------ step 5 fixes
+
+
+@pytest.mark.parametrize(
+    "message, named",
+    [
+        ("Gym in the evening", True),
+        ("move reading to 18:00", True),
+        ("gym at 7pm", True),
+        ("Sabah axşam idman", True),  # Azerbaijani: tomorrow evening sport
+        ("Перенеси на утро", True),  # Russian: move to the morning
+        ("Gym tomorrow", False),
+        ("Plan my week, I have an exam on Friday", False),
+    ],
+)
+def test_part_of_day_words(message, named):
+    assert bool(PART_OF_DAY.search(message)) is named
+
+
+def test_keep_part_is_ignored_when_the_user_named_no_part_of_day(base_request):
+    # "Gym tomorrow" on a day whose evening is full: the model guessed "evening" and set keep_part anyway.
+    base_request["message"] = "Gym tomorrow"
+    base_request["calendar"]["events"].append(
+        {
+            "id": "77777777-7777-4777-8777-777777777777",
+            "title": "Party",
+            "start": "2026-11-26T17:00:00+04:00",
+            "end": "2026-11-26T22:00:00+04:00",
+            "is_fixed": True,
+        }
+    )
+    req = MessageRequest.model_validate(base_request)
+    op = {
+        "op": "schedule",
+        "task": "T2",
+        "minutes": 60,
+        "day": "2026-11-26",
+        "part": "evening",
+        "keep_day": True,
+        "keep_part": True,
+        "reason": "Evenings suit a workout.",
+    }
+    plan, errors = to_plan(
+        LLMPlan.model_validate({"reply": "ok", "operations": [op]}), build_context(req), req
+    )
+    assert errors == []
+    [block] = plan.operations
+    assert block.start.date().isoformat() == "2026-11-26" and block.start.hour < 17  # tomorrow, earlier
+    # the model's reason said "evening"; code adds what really happened, so the reason stays true
+    assert block.reason == (
+        "Evenings suit a workout. Thursday evening was full, "
+        "so I used the first free time on Thursday morning."
+    )
+
+
+def test_reason_is_unchanged_when_placed_as_proposed(req, ctx):
+    op = {"op": "move", "event": "E1", "day": "2026-11-27", "part": "morning", "reason": "Fresh mind."}
+    plan, _ = to_plan(LLMPlan.model_validate({"reply": "ok", "operations": [op]}), ctx, req)
+    assert plan.operations[0].reason == "Fresh mind."
+
+
+def test_split_blocks_with_the_same_reason_are_numbered(req, ctx):
+    same = {"op": "schedule", "task": "T1", "minutes": 60, "reason": "Before the exam."}
+    plan, errors = to_plan(
+        LLMPlan.model_validate(
+            {"reply": "ok", "operations": [{**same, "day": "2026-11-27"}, {**same, "day": "2026-11-26"}]}
+        ),
+        ctx,
+        req,
+    )
+    assert errors == []
+    by_time = sorted(plan.operations, key=lambda op: op.start)
+    assert [op.reason for op in by_time] == [
+        "Before the exam. (part 1 of 2)",
+        "Before the exam. (part 2 of 2)",
+    ]

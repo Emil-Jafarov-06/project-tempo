@@ -10,6 +10,7 @@ and the Planner only when a schedule change was requested.
 """
 
 import logging
+import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from uuid import UUID
@@ -30,6 +31,7 @@ FAILED_REPLY = (
     "I couldn't find a schedule that fits all your constraints. "
     "Could you free up some time or relax a deadline?"
 )
+QUOTED = re.compile(r"'([^']+)'")
 
 # How facts are saved. main.py uses jobs.enqueue_facts; tests pass a fake.
 SaveFacts = Callable[[UUID, list[Fact]], Awaitable[None]]
@@ -116,6 +118,32 @@ async def make_plan(req: MessageRequest, llm: OllamaClient, vectors: QdrantStore
         if attempt == 1:
             log.info("plan rejected with %d error(s), repairing", len(errors))
 
-    # Picked up by monitoring ("Scheduling errors" alert). Only a count is logged, never user text.
     log.warning("scheduling_failed after repair: %d error(s)", len(errors))
-    return PlanResult(None, FAILED_REPLY, FAILED_REPLY, rejections=tuple(errors))
+    reply = explain_failure(errors)
+    return PlanResult(None, reply, reply, rejections=tuple(errors))
+
+
+def explain_failure(errors: list[str]) -> str:
+    """Tell the user the real reason a plan failed (a deadline, a full day, a fixed event).
+
+    The errors were written for the repair round; the ones a user can act on are turned into a reply.
+    Labels like "E1" and other model-facing errors never reach the user.
+    """
+
+    def title(error: str) -> str:
+        found = QUOTED.search(error)
+        return found.group(1) if found else "this"
+
+    for error in errors:
+        if "deadline" in error:
+            return (
+                f"There isn't enough free time for '{title(error)}' before its deadline. "
+                "Could you free up some time before then, or move the deadline?"
+            )
+    for error in errors:
+        if error.startswith("No free"):
+            return f"I couldn't fit everything in: {error} Could you free up some time or pick another day?"
+    for error in errors:
+        if "[FIXED]" in error or "fixed event" in error:
+            return f"'{title(error)}' is a fixed event, so I can't change it. I can plan around it instead."
+    return FAILED_REPLY

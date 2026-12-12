@@ -30,7 +30,7 @@ def req(base_request) -> MessageRequest:
 
 def test_first_try_is_valid(req, outcomes):
     asyncio.run(make_plan(req, ScriptedLLM(GOOD_PLAN)))
-    assert outcomes == [("valid", [])]
+    assert outcomes == [("ok", [])]
 
 
 def test_second_try_is_repaired(req, outcomes):
@@ -45,4 +45,4 @@ def test_still_invalid_is_rejected_with_errors(req, outcomes):
 
 def test_model_declining_to_change_anything_is_not_an_outcome(req, outcomes):
     asyncio.run(make_plan(req, ScriptedLLM(NOTHING)))
-    assert outcomes == []
+    assert outcomes == [("no_change", [])]

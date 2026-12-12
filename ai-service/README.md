@@ -14,6 +14,18 @@ Alert Manager reads. With `AI_MODE=mock` everything is canned, no GPU needed.
 The whole stack (frontend, backend, AI) can also run from the repo root:
 `docker compose --profile live up -d --build` with `AI_MODE=live` (see the root compose file).
 
+## Models
+
+| Use | Model | Why |
+|---|---|---|
+| Router, Planner, Memory Manager | `qwen3.5:9b` (6.6 GB) | Measured against `qwen3:8b` on the cases that failed in live tests: respects memories, leaves fixed events alone, splits long tasks correctly, recognises a repeated fact. About 9 s per plan instead of 5.5 s. |
+| Embeddings | `bge-m3` (1.2 GB) | Memory similarity (thresholds measured with it: 0.70 / 0.55) |
+
+Both fit together on an 8 GB GPU (RTX 4060) at the default `AI_LLM_CONTEXT_TOKENS=6144`; at 8192 part of
+the chat model runs on the CPU and gets slower. First time: `ollama pull qwen3.5:9b` and `ollama pull bge-m3`
+(or `docker compose exec ollama ollama pull ...`). To go back, set `AI_CHAT_MODEL=qwen3:8b`; every response's
+`model_version` names the model that made it.
+
 ## Run locally
 
 First time only: if you started Ollama earlier with `docker run --name ollama ...`, remove that

@@ -3,7 +3,7 @@
 # Default (mock AI, no GPU required):
 #   docker compose up -d --build
 #
-# Real AI (needs an NVIDIA GPU; first time: docker compose exec ollama ollama pull qwen3:8b / bge-m3):
+# Real AI (needs an NVIDIA GPU; first time: docker compose exec ollama ollama pull qwen3.5:9b / bge-m3):
 #   AI_MODE=live docker compose --profile live up -d --build
 #   (PowerShell: $env:AI_MODE="live"; docker compose --profile live up -d --build)
 #   adds Ollama, Qdrant and the AI worker, which turns chat facts into memories.

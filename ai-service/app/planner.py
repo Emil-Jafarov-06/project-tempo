@@ -25,8 +25,26 @@ DEFAULT_MINUTES = 60
 PART_WORDS = {
     "morning": re.compile(r"morning|before work|before lunch|səhər|утр", re.IGNORECASE),
     "afternoon": re.compile(r"afternoon|noon|after lunch|günorta|днём|днем|обед", re.IGNORECASE),
-    "evening": re.compile(r"evening|tonight|night|after work|axşam|gecə|вечер|ноч", re.IGNORECASE),
+    # "çərşənbə axşamı" and "cümə axşamı" are Tuesday and Thursday in Azerbaijani, not evenings
+    "evening": re.compile(
+        r"evening|tonight|night|after work|(?<!çərşənbə )(?<!cümə )axşam|gecə|вечер|ноч", re.IGNORECASE
+    ),
 }
+# Words that name a weekday (index 0 = Monday), and today / tomorrow. Same idea as PART_WORDS, for keep_day.
+WEEKDAY_WORDS = [
+    re.compile(p, re.IGNORECASE)
+    for p in (
+        r"\bmon(day)?\b|bazar ertəsi|понедельник",
+        r"\btue(s|sday)?\b|çərşənbə axşamı|вторник",
+        r"\bwed(nesday)?\b|çərşənbə(?! axşamı)|сред[ау]",
+        r"\bthu(rs|rsday)?\b|cümə axşamı|четверг",
+        r"\bfri(day)?\b|cümə(?! axşamı)|пятниц",
+        r"\bsat(urday)?\b|(?<![a-zəçşğıöü])şənbə|суббот",
+        r"\bsun(day)?\b|bazar(?! ertəsi)|воскресень",
+    )
+]
+TODAY_WORDS = re.compile(r"\btoday\b|bu ?gün|сегодня", re.IGNORECASE)
+TOMORROW_WORDS = re.compile(r"\btomorrow\b|sabah|завтра", re.IGNORECASE)
 RELAXED = ", so I used the first free time that fits on "  # part of the note _true_reason() adds
 RELAXED_REPLY = (
     "Here's a plan, but not everything fit where you asked: each block's reason says where it went instead."
@@ -36,6 +54,17 @@ RELAXED_REPLY = (
 def names_part(message: str, part: str) -> bool:
     """True if the user's message names this part of the day."""
     return part in PART_WORDS and bool(PART_WORDS[part].search(message))
+
+
+def names_day(message: str, day: date | None, today: date) -> bool:
+    """True if the user's message names this day: its weekday, or "today" / "tomorrow" when it is one."""
+    if day is None:
+        return False
+    if day == today and TODAY_WORDS.search(message):
+        return True
+    if day == today + timedelta(days=1) and TOMORROW_WORDS.search(message):
+        return True
+    return bool(WEEKDAY_WORDS[day.weekday()].search(message))
 
 
 def relaxed(plan: Plan) -> bool:
@@ -145,11 +174,35 @@ def to_plan(proposal: LLMPlan, ctx: PlannerContext, req: MessageRequest) -> tupl
         except ValueError as exc:
             errors.append(str(exc))
 
+    errors += _short_splits(operations, tasks, req)
     if errors:
         return None, errors
     if not operations:
         return None, []
     return Plan(operations=_number_repeated_reasons(operations)), []
+
+
+def _short_splits(operations: list[Operation], tasks: dict, req: MessageRequest) -> list[str]:
+    """A task split into blocks must get its full time (eval: 90 + 90 + 30 for an essay that needs 300).
+
+    Skipped when the user gave a number ("two 30-minute sessions"): then the amount is theirs to choose.
+    """
+    if re.search(r"\d", req.message):
+        return []
+    blocks: dict = {}
+    for op in operations:
+        if isinstance(op, CreateOp) and op.task_id in tasks:
+            blocks.setdefault(op.task_id, []).append(op)
+    errors = []
+    for task_id, ops in blocks.items():
+        got = sum(int((op.end - op.start).total_seconds() // 60) for op in ops)
+        need = planned_minutes(tasks[task_id], req)
+        if len(ops) >= 2 and got < need:
+            title = tasks[task_id].title
+            errors.append(
+                f"'{title}' is split into blocks that add up to {got} min, but it needs {need} min."
+            )
+    return errors
 
 
 def _number_repeated_reasons(operations: list[Operation]) -> list[Operation]:
@@ -187,13 +240,21 @@ def _place(
         raise ValueError(f"'{title}': {minutes} min is not a sensible block length.")
     day = _parse_day(op.day, title, finder.last_day)
     at = _parse_time(op.time, title)
+    if day is None and op.part == "any" and at is None:
+        # The model gave no timing at all ("move E1" for "move my reading to Friday morning"): use the day and
+        # part of the day the user named, if they named exactly one of each.
+        op = op.model_copy(update={"part": _named_part(message)})
+        day = _named_day(message, finder)
     keep_part = names_part(message, op.part)
+    # The model sometimes leaves keep_day false for "tomorrow evening" (then the gym moved to another day).
+    # Unlike keep_part, its true is still trusted: day names come in more forms than these words cover.
+    keep_day = op.keep_day or names_day(message, day, finder.now.date())
 
     # Relax only what the user did not ask for (keep_day / keep_part); the deadline is never relaxed.
     attempts = [(day, op.part)]
     if not keep_part:
         attempts.append((day, "any"))
-    if not op.keep_day:
+    if not keep_day:
         attempts.append((None, op.part))
         if not keep_part:
             attempts.append((None, "any"))
@@ -211,6 +272,20 @@ def _place(
         raise ValueError(f"No free {minutes} min for '{title}' before its deadline ({due}).")
     hint = f" Free time that day: {finder.free_time(day)}." if day else ""
     raise ValueError(f"No free {minutes} min for '{title}' {where}{when}.{hint}")
+
+
+def _named_day(message: str, finder: SlotFinder) -> date | None:
+    today = finder.now.date()
+    days = [
+        finder.first_day + timedelta(days=i) for i in range((finder.last_day - finder.first_day).days + 1)
+    ]
+    named = [d for d in days if names_day(message, d, today)]
+    return named[0] if len(named) == 1 else None
+
+
+def _named_part(message: str) -> str:
+    named = [part for part in PART_WORDS if names_part(message, part)]
+    return named[0] if len(named) == 1 else "any"
 
 
 def _true_reason(op: LLMOperation, day: date | None, used: tuple, slot: Slot) -> str:
@@ -241,13 +316,18 @@ def _label(label: str | None, ids: dict, kind: str):
 
 
 def _parse_day(value: str | None, title: str, week_end: date) -> date | None:
-    """YYYY-MM-DD, or "Fri 27 Nov" as written in the free time list (the model often copies that half)."""
+    """YYYY-MM-DD, or "Fri 27 Nov" / "Fri" as written in the free time list (the model often copies that)."""
     if not value:
         return None
     try:
         return date.fromisoformat(value)
     except ValueError:
         pass
+    week = [week_end - timedelta(days=i) for i in range(6, -1, -1)]
+    if re.fullmatch(r"[A-Za-z]+", value.strip()):  # a weekday alone is unique within the week
+        for day in week:
+            if WEEKDAY_WORDS[day.weekday()].fullmatch(value.strip()):
+                return day
     found = re.search(r"(\d{1,2})\s+([A-Za-z]{3})", value)
     if found:
         for year in (week_end.year, week_end.year - 1):  # a week can start in December and end in January

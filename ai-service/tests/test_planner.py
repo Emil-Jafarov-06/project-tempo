@@ -136,13 +136,13 @@ def test_invented_or_missing_labels(req, ctx):
 def test_bad_day_or_time_format(req, ctx):
     _, errors = to_plan(
         llm_plan(
-            {"op": "schedule", "title": "Walk", "day": "Friday"},
+            {"op": "schedule", "title": "Walk", "day": "next week"},
             {"op": "schedule", "title": "Run", "time": "6pm"},
         ),
         ctx,
         req,
     )
-    assert errors == ["'Walk': day 'Friday' is not YYYY-MM-DD.", "'Run': time '6pm' is not HH:MM."]
+    assert errors == ["'Walk': day 'next week' is not YYYY-MM-DD.", "'Run': time '6pm' is not HH:MM."]
 
 
 def test_no_operations_means_no_plan_and_no_errors(req, ctx):
@@ -365,3 +365,105 @@ def test_day_outside_the_week_is_still_an_error(req, ctx):
         llm_plan({"op": "move", "event": "E1", "day": "Fri 4 Dec", "part": "morning"}), ctx, req
     )
     assert errors == ["'Reading - Chapter 4': day 'Fri 4 Dec' is not YYYY-MM-DD."]
+
+
+# ------------------------------------------------------------------ found while comparing models
+
+
+@pytest.mark.parametrize(
+    "message, day, named",
+    [
+        ("Schedule my gym tomorrow evening", "2026-11-26", True),  # now is Wed 25 Nov
+        ("gym today", "2026-11-25", True),
+        ("Put it on Friday", "2026-11-27", True),
+        ("fri works", "2026-11-27", True),
+        ("Cümə günü idman", "2026-11-27", True),  # Azerbaijani: Friday
+        ("Cümə axşamı idman", "2026-11-26", True),  # Azerbaijani: Thursday
+        ("Cümə axşamı idman", "2026-11-27", False),  # ...which is not Friday
+        ("Çərşənbə axşamı", "2026-11-24", True),  # Tuesday
+        ("Şənbə günü", "2026-11-28", True),  # Saturday
+        ("Çərşənbə günü", "2026-11-28", False),  # Wednesday contains "şənbə" but is not Saturday
+        ("В пятницу", "2026-11-27", True),  # Russian: on Friday
+        ("Gym please", "2026-11-26", False),
+        ("Plan a friendly chat", "2026-11-27", False),  # "fri" inside a word doesn't count
+    ],
+)
+def test_names_day(message, day, named):
+    from datetime import date
+
+    from app.planner import names_day
+
+    assert names_day(message, date.fromisoformat(day), date(2026, 11, 25)) is named
+
+
+def test_azerbaijani_weekday_is_not_an_evening():
+    assert not names_part("Cümə axşamı idman", "evening")  # Thursday, sport
+    assert names_part("Sabah axşam idman", "evening")  # tomorrow evening, sport
+
+
+def test_tomorrow_is_kept_even_if_the_model_forgets_keep_day(base_request):
+    # live comparison: qwen3.5:9b set keep_day false for "tomorrow evening" and the gym went to Wednesday
+    base_request["message"] = "Schedule my gym tomorrow"
+    base_request["calendar"]["events"].append(
+        {
+            "id": "77777777-7777-4777-8777-777777777777",
+            "title": "Party",
+            "start": "2026-11-26T09:00:00+04:00",
+            "end": "2026-11-26T22:00:00+04:00",
+            "is_fixed": True,
+        }
+    )
+    req = MessageRequest.model_validate(base_request)
+    op = {"op": "schedule", "task": "T2", "minutes": 60, "day": "2026-11-26", "keep_day": False}
+    plan, errors = to_plan(llm_plan(op), build_context(req), req)
+    assert plan is None and errors[0].startswith("No free 60 min for 'Gym' on Thu 26 Nov")  # not moved to Wed
+
+
+@pytest.mark.parametrize("day", ["Fri", "Friday", "fri"])
+def test_weekday_alone_is_accepted(req, ctx, day):
+    # live comparison: qwen3:8b wrote "day": "Fri" in every memory-case answer
+    plan, errors = to_plan(llm_plan({"op": "move", "event": "E1", "day": day, "part": "morning"}), ctx, req)
+    assert errors == [] and plan.operations[0].start.date().isoformat() == "2026-11-27"
+
+
+def test_timing_left_out_by_the_model_comes_from_the_users_words(req, ctx):
+    # live test with qwen3.5:9b: "move my reading to Friday morning" came back as only
+    # {"op": "move", "event": "E1"}; the reading landed on Wednesday 14:00 while the reply said Friday morning
+    req = req.model_copy(update={"message": "Move my reading to Friday morning please"})
+    plan, errors = to_plan(llm_plan({"op": "move", "event": "E1"}), ctx, req)
+    assert errors == [] and plan.operations[0].start.isoformat() == "2026-11-27T09:00:00+04:00"
+
+
+def test_timing_from_the_model_is_not_overridden(req, ctx):
+    # the model gave a day; one named weekday in the message ("exam on Friday") must not replace it
+    req = req.model_copy(update={"message": "Plan my week, I have an exam on Friday"})
+    plan, _ = to_plan(
+        llm_plan({"op": "schedule", "task": "T2", "minutes": 60, "day": "2026-11-26"}), ctx, req
+    )
+    assert plan.operations[0].start.date().isoformat() == "2026-11-26"
+
+
+def test_two_named_days_are_not_guessed(req, ctx):
+    req = req.model_copy(update={"message": "Gym on Thursday or Friday"})
+    plan, _ = to_plan(llm_plan({"op": "schedule", "task": "T2", "minutes": 60}), ctx, req)
+    assert plan.operations[0].start.date().isoformat() == "2026-11-25"  # first free time, as before
+
+
+def test_split_that_falls_short_goes_back_for_repair(req, ctx):
+    # eval with qwen3.5:9b: an essay needing 300 min got 90 + 90 + 30
+    req = req.model_copy(update={"message": "Plan my reading before the deadline"})
+    enough = [{"op": "schedule", "task": "T1", "minutes": 60, "day": d} for d in ("2026-11-26", "2026-11-27")]
+    _, errors = to_plan(llm_plan(*enough), ctx, req)
+    assert errors == []  # 120 >= 117
+    short = [{"op": "schedule", "task": "T1", "minutes": 30, "day": d} for d in ("2026-11-26", "2026-11-27")]
+    _, errors = to_plan(llm_plan(*short), ctx, req)
+    assert errors == [
+        "'Reading - Chapter 4' is split into blocks that add up to 60 min, but it needs 117 min."
+    ]
+
+
+def test_split_amount_chosen_by_the_user_is_kept(req, ctx):
+    req = req.model_copy(update={"message": "Two 30 minute reading sessions please"})
+    short = [{"op": "schedule", "task": "T1", "minutes": 30, "day": d} for d in ("2026-11-26", "2026-11-27")]
+    plan, errors = to_plan(llm_plan(*short), ctx, req)
+    assert errors == [] and len(plan.operations) == 2

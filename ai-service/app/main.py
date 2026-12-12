@@ -47,6 +47,7 @@ async def lifespan(app: FastAPI):
         embed_model=settings.embed_model,
         timeout_seconds=settings.llm_timeout_seconds,
         context_tokens=settings.llm_context_tokens,
+        max_output_tokens=settings.llm_max_output_tokens,
         recorder=metrics.record_llm_call,
     )
     app.state.vectors = QdrantStore(

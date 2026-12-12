@@ -116,9 +116,21 @@ def _task_by_words(words: str, ctx: RouterContext) -> UUID | None:
     return found[0] if len(found) == 1 else None
 
 
+# "26 Nov", "Nov 26", "2026-11-26": a specific date. A lasting fact has none unless it expires.
+DATED = re.compile(
+    r"\d{4}-\d{2}-\d{2}|\b\d{1,2}\s*(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b"
+    r"|\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{1,2}\b",
+    re.IGNORECASE,
+)
+
+
 def _fact(raw: RouterFact, ctx: RouterContext) -> Fact | None:
     text = raw.text.strip()
     if not text:
+        return None
+    if DATED.search(text) and not raw.expires:
+        # A one-off with a date is not a lasting truth. Live test with qwen3.5:9b: "I'm always exhausted after
+        # the gym" also produced "Has gym on Wed 26 Nov" (constraint, high), which nobody said.
         return None
     expires_at = None
     if raw.expires:

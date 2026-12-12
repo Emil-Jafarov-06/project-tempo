@@ -257,3 +257,14 @@ def test_reply_is_replaced_when_code_moved_a_block(req):
     }
     result = run(make_plan(req, ScriptedLLM(asks_morning)))
     assert result.plan is not None and result.reply == planner.RELAXED_REPLY
+
+
+def test_labels_are_removed_from_reasons_too(req):
+    with_label = {
+        "reply": "Done.",
+        "operations": [
+            {"op": "move", "event": "E1", "day": "2026-11-27", "part": "morning", "reason": "Gym (T2) later."}
+        ],
+    }
+    result = run(make_plan(req, ScriptedLLM(with_label)))
+    assert result.plan.operations[0].reason == "Gym later."

@@ -128,3 +128,14 @@ def test_title_match_must_be_unambiguous(base_request):
     ctx = build_router_context(MessageRequest.model_validate(base_request))
     [e] = to_result(output(events=[event(task=None, task_words="reading")]), ctx).events
     assert e.task_id is None  # two readings: don't guess
+
+
+def test_dated_fact_without_expiry_is_dropped(ctx):
+    made_up = fact(text="Has gym on Wed 26 Nov", type="constraint", importance="high")
+    kept = fact(text="Has an exam on 27 Nov", type="constraint", importance="high", expires="2026-11-27")
+    lasting = fact()
+    result = to_result(output(facts=[made_up, kept, lasting]), ctx)
+    assert [f.text for f in result.facts] == [
+        "Has an exam on 27 Nov",
+        "Feels too tired to study after the gym",
+    ]

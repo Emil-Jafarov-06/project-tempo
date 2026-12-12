@@ -120,6 +120,10 @@ async def make_plan(req: MessageRequest, llm: OllamaClient, vectors: QdrantStore
                 await metrics.record_plan_outcome("ok" if attempt == 1 else "repaired")
                 # The model wrote its reply before code placed the blocks; if code moved one, it may be wrong.
                 reply = planner.RELAXED_REPLY if planner.relaxed(plan) else plain(proposal.reply)
+                # Reasons are shown in Plan Review too: "(T2)" leaked into them in the eval.
+                plan = Plan(
+                    operations=[op.model_copy(update={"reason": plain(op.reason)}) for op in plan.operations]
+                )
                 return PlanResult(plan, reply, None)
         if attempt == 1:
             log.info("plan rejected with %d error(s), repairing", len(errors))

@@ -113,3 +113,25 @@ class MemoriesResponseSerializer(serializers.Serializer):
     available = serializers.BooleanField()
     memories = serializers.ListField(child=serializers.DictField())
     detail = serializers.CharField(allow_null=True)
+
+
+class LogOutcomeSerializer(serializers.Serializer):
+    task_id = serializers.UUIDField(required=False, allow_null=True)
+    task_ref = serializers.CharField(max_length=200)
+    category = serializers.CharField(max_length=80, required=False, default="General")
+    outcome = serializers.ChoiceField(choices=["done", "missed", "partial", "rescheduled"])
+    date = serializers.DateField(required=False, allow_null=True)
+    scheduled_start = serializers.DateTimeField(required=False, allow_null=True)
+    estimated_minutes = serializers.IntegerField(
+        min_value=1, max_value=1440, required=False, allow_null=True
+    )
+    actual_minutes = serializers.IntegerField(
+        min_value=1, max_value=1440, required=False, allow_null=True
+    )
+    note = serializers.CharField(max_length=500, required=False, allow_blank=True, allow_null=True)
+
+    def validate_task_ref(self, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise serializers.ValidationError("Task name is required.")
+        return cleaned

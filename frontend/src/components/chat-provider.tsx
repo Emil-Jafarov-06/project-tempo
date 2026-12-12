@@ -76,6 +76,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       void queryClient.invalidateQueries({ queryKey: ["conversations"] });
       void queryClient.invalidateQueries({ queryKey: ["chat-messages", convId] });
       void queryClient.invalidateQueries({ queryKey: ["plan-proposals"] });
+      void queryClient.invalidateQueries({ queryKey: ["insights"] });
+      void queryClient.invalidateQueries({ queryKey: ["notifications"] });
     },
     onError: (err) => {
       setChatError(

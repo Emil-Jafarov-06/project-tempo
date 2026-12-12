@@ -259,6 +259,8 @@ export default function CalendarPage() {
       updateTask(task.id, { status: task.status === "done" ? "open" : "done" }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["tasks"] });
+      void queryClient.invalidateQueries({ queryKey: ["insights"] });
+      void queryClient.invalidateQueries({ queryKey: ["notifications"] });
     },
   });
 

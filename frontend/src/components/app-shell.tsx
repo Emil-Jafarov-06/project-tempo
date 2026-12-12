@@ -1,6 +1,13 @@
 "use client";
 
-import { Calendar, LayoutDashboard, LogOut, MessageSquare, Settings } from "lucide-react";
+import {
+  BarChart3,
+  Calendar,
+  LayoutDashboard,
+  LogOut,
+  MessageSquare,
+  Settings,
+} from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, type ReactNode } from "react";
@@ -45,6 +52,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     { href: "/", label: t.nav.dashboard, icon: LayoutDashboard },
     { href: "/calendar", label: t.nav.calendar, icon: Calendar },
     { href: "/chat", label: t.nav.chat, icon: MessageSquare },
+    { href: "/insights", label: t.nav.insights, icon: BarChart3 },
     { href: "/settings", label: t.nav.preferences, icon: Settings },
   ];
 

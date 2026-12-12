@@ -261,6 +261,83 @@ export interface NotificationsResponse {
   notifications: NotificationItem[];
 }
 
+export interface SlotBreakdownItem extends TimeSlot {
+  sample_size: number;
+}
+
+export interface CategoryBreakdownItem {
+  category: string;
+  total: number;
+  done: number;
+  missed: number;
+  rescheduled: number;
+  completion_rate: number;
+  miss_rate: number;
+  duration_factor: number | null;
+}
+
+export interface WeeklyHistoryItem {
+  week_start: string;
+  done: number;
+  missed: number;
+  partial: number;
+  rescheduled: number;
+  total: number;
+  completion_rate: number;
+  scheduled_events: number;
+}
+
+export interface OutcomeLogItem {
+  id: string;
+  task_id: string | null;
+  task_ref: string;
+  category: string;
+  outcome: EventOutcome;
+  date: string;
+  estimated_minutes: number | null;
+  actual_minutes: number | null;
+  note: string | null;
+  source: "chat" | "manual";
+}
+
+export interface InsightsResponse {
+  period_end: string;
+  sample_size: number;
+  min_ai_samples: number;
+  ai_ready: boolean;
+  overall_completion_rate: number;
+  current_streak: number;
+  best_streak: number;
+  avg_duration_factor: number | null;
+  counts: {
+    done: number;
+    missed: number;
+    partial: number;
+    rescheduled: number;
+  };
+  best_slots: TimeSlot[];
+  worst_slots: TimeSlot[];
+  slot_breakdown: SlotBreakdownItem[];
+  duration_factor: Record<string, number>;
+  often_missed: OftenMissed[];
+  category_breakdown: CategoryBreakdownItem[];
+  weekly_history: WeeklyHistoryItem[];
+  recent_outcomes: OutcomeLogItem[];
+  analyzer_summary: AnalyzerSummary | null;
+}
+
+export interface LogOutcomePayload {
+  task_id?: string | null;
+  task_ref: string;
+  category?: string;
+  outcome: EventOutcome;
+  date?: string;
+  scheduled_start?: string | null;
+  estimated_minutes?: number | null;
+  actual_minutes?: number | null;
+  note?: string | null;
+}
+
 export interface AuthTokens {
   access: string;
   refresh: string;

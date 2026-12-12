@@ -1,6 +1,17 @@
 from django.contrib import admin
 
-from apps.chat.models import ChatMessage, Conversation, PlanProposal, TaskOutcomeLog
+from apps.chat.models import (
+    AnalyzerReport,
+    ChatMessage,
+    Conversation,
+    PlanProposal,
+    TaskOutcomeLog,
+)
+
+
+@admin.register(AnalyzerReport)
+class AnalyzerReportAdmin(admin.ModelAdmin):
+    list_display = ("user", "period_end", "sample_size", "created_at")
 
 
 @admin.register(Conversation)

@@ -141,6 +141,9 @@ class TaskOutcomeLog(models.Model):
     category = models.CharField(max_length=80, default="General")
     outcome = models.CharField(max_length=16, choices=Outcome.choices)
     date = models.DateField()
+    scheduled_start = models.DateTimeField(null=True, blank=True)
+    estimated_minutes = models.PositiveIntegerField(null=True, blank=True)
+    actual_minutes = models.PositiveIntegerField(null=True, blank=True)
     note = models.TextField(null=True, blank=True)
     source = models.CharField(max_length=16, choices=Source.choices, default=Source.CHAT)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -150,3 +153,24 @@ class TaskOutcomeLog(models.Model):
 
     def __str__(self) -> str:
         return f"{self.task_ref}: {self.outcome} ({self.date})"
+
+
+class AnalyzerReport(models.Model):
+    """Persisted snapshot of user productivity stats (FR-08, FR-09, FR-12, FR-15)."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="analyzer_reports",
+    )
+    period_end = models.DateField()
+    sample_size = models.PositiveIntegerField(default=0)
+    summary = models.JSONField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self) -> str:
+        return f"AnalyzerReport({self.user.email}, n={self.sample_size}, {self.period_end})"

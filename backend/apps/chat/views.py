@@ -18,11 +18,13 @@ from apps.chat.ai_client import (
     fetch_user_memories,
     send_to_ai,
 )
+from apps.chat.analyzer import compute_user_insights
 from apps.chat.models import ChatMessage, Conversation, PlanProposal, TaskOutcomeLog
 from apps.chat.plan_applier import apply_plan_operations
 from apps.chat.serializers import (
     ChatMessageSerializer,
     ConversationSerializer,
+    LogOutcomeSerializer,
     MemoriesResponseSerializer,
     PlanProposalSerializer,
     ResolvePlanResponseSerializer,
@@ -316,4 +318,71 @@ class MemoryDetailView(APIView):
             delete_user_memory(str(request.user.id), memory_id, request_id=request_id)
         except AIServiceError as exc:
             return Response({"detail": str(exc)}, status=exc.status_code)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class InsightsView(APIView):
+    """Compute productivity insights, streaks, weekly history & AnalyzerSummary."""
+
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(responses={200: dict})
+    def get(self, request: Request) -> Response:
+        return Response(compute_user_insights(request.user))
+
+
+class OutcomeLogCreateView(APIView):
+    """Manually log a task outcome (done/missed/partial/rescheduled + actual duration)."""
+
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(request=LogOutcomeSerializer, responses={201: dict})
+    def post(self, request: Request) -> Response:
+        serializer = LogOutcomeSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        v = serializer.validated_data
+
+        matched_task = None
+        if v.get("task_id"):
+            matched_task = Task.objects.filter(id=v["task_id"], user=request.user).first()
+
+        category = (
+            (v.get("category") or "").strip()
+            or (matched_task.category if matched_task else "General")
+        )
+        est = v.get("estimated_minutes") or (matched_task.est_minutes if matched_task else None)
+        entry = TaskOutcomeLog.objects.create(
+            user=request.user,
+            task=matched_task,
+            task_ref=v["task_ref"],
+            category=category,
+            outcome=v["outcome"],
+            date=v.get("date") or timezone.now().date(),
+            scheduled_start=v.get("scheduled_start"),
+            estimated_minutes=est,
+            actual_minutes=v.get("actual_minutes"),
+            note=v.get("note") or None,
+            source=TaskOutcomeLog.Source.MANUAL,
+        )
+        return Response(
+            {
+                "id": str(entry.id),
+                "task_ref": entry.task_ref,
+                "category": entry.category,
+                "outcome": entry.outcome,
+                "date": entry.date.isoformat(),
+                "estimated_minutes": entry.estimated_minutes,
+                "actual_minutes": entry.actual_minutes,
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class OutcomeLogDeleteView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(responses={204: None})
+    def delete(self, request: Request, outcome_id) -> Response:
+        entry = get_object_or_404(TaskOutcomeLog, id=outcome_id, user=request.user)
+        entry.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)

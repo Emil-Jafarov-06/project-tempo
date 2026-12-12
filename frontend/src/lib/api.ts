@@ -10,7 +10,9 @@ import type {
   ChatMessageItem,
   Conversation,
   HealthResponse,
+  InsightsResponse,
   LoginPayload,
+  LogOutcomePayload,
   MemoriesResponse,
   NotificationItem,
   NotificationsResponse,
@@ -429,6 +431,28 @@ export function markAllNotificationsRead(): Promise<NotificationsResponse> {
   return apiFetch<NotificationsResponse>(
     "/api/notifications/read-all/",
     { method: "POST" },
+    { auth: true }
+  );
+}
+
+// ------------------------------------------------------------------ Insights & Outcomes
+
+export function getInsights(): Promise<InsightsResponse> {
+  return apiFetch<InsightsResponse>("/api/insights/", {}, { auth: true });
+}
+
+export function logTaskOutcome(payload: LogOutcomePayload): Promise<{ id: string }> {
+  return apiFetch<{ id: string }>(
+    "/api/insights/outcomes/",
+    { method: "POST", body: JSON.stringify(payload) },
+    { auth: true }
+  );
+}
+
+export function deleteTaskOutcome(outcomeId: string): Promise<void> {
+  return apiFetch<void>(
+    `/api/insights/outcomes/${encodeURIComponent(outcomeId)}/`,
+    { method: "DELETE" },
     { auth: true }
   );
 }

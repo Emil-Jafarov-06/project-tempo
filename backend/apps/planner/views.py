@@ -95,6 +95,24 @@ class TaskViewSet(viewsets.ModelViewSet):
     def perform_create(self, serializer):
         serializer.save(user=self.request.user)
 
+    def perform_update(self, serializer):
+        from apps.chat.models import TaskOutcomeLog
+
+        was_done = serializer.instance.status == Task.Status.DONE
+        task = serializer.save()
+        if not was_done and task.status == Task.Status.DONE:
+            TaskOutcomeLog.objects.create(
+                user=self.request.user,
+                task=task,
+                task_ref=task.title,
+                category=task.category,
+                outcome=TaskOutcomeLog.Outcome.DONE,
+                date=timezone.now().date(),
+                scheduled_start=timezone.now(),
+                estimated_minutes=task.est_minutes,
+                source=TaskOutcomeLog.Source.MANUAL,
+            )
+
 
 class CalendarEventViewSet(viewsets.ModelViewSet):
     serializer_class = CalendarEventSerializer

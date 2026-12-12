@@ -8,6 +8,7 @@ from django.conf import settings
 from django.db.models import Q
 
 from apps.accounts.models import UserProfile
+from apps.chat.analyzer import get_ai_analyzer_summary
 from apps.chat.models import ChatMessage, Conversation, PlanProposal
 from apps.planner.models import CalendarEvent, Task
 from apps.planner.views import expand_events_for_week
@@ -123,7 +124,7 @@ def build_message_request(
             "events": calendar_events,
         },
         "tasks": tasks,
-        "analyzer_summary": None,
+        "analyzer_summary": get_ai_analyzer_summary(user),
         "last_plan": last_plan,
     }
 

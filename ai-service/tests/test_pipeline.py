@@ -4,6 +4,7 @@ import asyncio
 
 import pytest
 
+from app import db, metrics
 from app.llm import LLMError, LLMOutputError
 from app.pipeline import FAILED_REPLY, explain_failure, make_plan, respond, understand
 from app.schemas import MessageRequest
@@ -186,3 +187,43 @@ def test_no_vector_store_means_no_recall(req):
     llm = ScriptedLLM(GOOD_PLAN)
     run(make_plan(req, llm))  # vectors=None: memory is skipped, planning still works
     assert "What you know" not in llm.calls[0][1]["content"]
+
+
+# ------------------------------------------------------------ ai.plan_outcomes (read by the Alert Manager)
+
+
+@pytest.fixture
+def outcomes(monkeypatch):
+    seen = []
+
+    async def execute(query, *args):
+        if "ai.plan_outcomes" in query:
+            seen.append(args)
+        return True
+
+    monkeypatch.setattr(db, "execute", execute)
+    return seen
+
+
+def test_plan_outcomes_are_recorded(req, outcomes):
+    run(make_plan(req, ScriptedLLM(GOOD_PLAN)))
+    run(make_plan(req, ScriptedLLM(TOUCHES_FIXED, GOOD_PLAN)))
+    run(make_plan(req, ScriptedLLM(TOUCHES_FIXED, TOUCHES_FIXED)))
+    run(make_plan(req, ScriptedLLM(NOTHING)))
+    assert outcomes == [("ok", []), ("repaired", []), ("rejected", ["fixed_event"]), ("no_change", [])]
+
+
+@pytest.mark.parametrize(
+    "error, code",
+    [
+        ("No free 117 min for 'Reading' before its deadline (Sat 28 Nov 23:59).", "deadline"),
+        ("'Gym' at Fri 27 Nov 18:00-19:00 ends after its deadline (Fri 27 Nov 12:00).", "deadline"),
+        ("No free 60 min for 'Gym' on Thu 26 Nov in the morning.", "no_free_time"),
+        ("'Gym' at Fri 27 Nov 18:00-19:00 overlaps 'Party' at Fri 27 Nov 17:00-22:00.", "overlap"),
+        ("'Gym' at Fri 27 Nov 07:00-08:00 is outside work hours (09:00-22:00).", "work_hours"),
+        ("Unknown event label 'E9'. Use only labels from the input.", "unknown_reference"),
+        ("something new", "other"),
+    ],
+)
+def test_reason_codes_hold_no_user_text(error, code):
+    assert metrics.reason_code(error) == code

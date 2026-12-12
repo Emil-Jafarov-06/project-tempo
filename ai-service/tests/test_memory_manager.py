@@ -147,3 +147,27 @@ def test_database_failure_raises_so_the_job_is_retried(monkeypatch, rows):
     monkeypatch.setattr(memories, "insert", broken_insert)
     with pytest.raises(MemoryStoreError):
         run(MemoryManager(ScriptedLLM(), FakeVectors()).ingest(fact(), job_id=8))
+
+
+# ------------------------------------------------------------------ derived facts (from the Analyzer)
+
+
+def test_derived_fact_starts_active(rows):
+    run(
+        MemoryManager(ScriptedLLM(), FakeVectors()).ingest(
+            fact("Finishes tasks before noon", source="derived"), 4
+        )
+    )
+    [memory] = rows.values()
+    assert memory.status == "active" and memory.source == "derived"
+
+
+def test_derived_fact_promotes_a_matching_candidate_at_once(rows):
+    existing(rows, text="Likes mornings", evidence=1)
+    llm = ScriptedLLM(
+        {"action": "merge", "memory": "M1", "text": "Likes mornings and finishes tasks before noon"}
+    )
+    vectors = FakeVectors(hits=[(OLD, 0.81)])
+    run(MemoryManager(llm, vectors).ingest(fact("Finishes tasks before noon", source="derived"), job_id=5))
+    assert rows[OLD].status == "active" and rows[OLD].evidence_count == 2
+    assert vectors.upserts[-1] == (OLD, "active")

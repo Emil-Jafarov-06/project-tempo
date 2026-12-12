@@ -26,8 +26,7 @@ async def enqueue(kind: str, payload: dict) -> bool:
     )
 
 
-async def enqueue_facts(user_id: UUID, facts: list[Fact]) -> None:
-    """Queue each fact for the Memory Manager. Losing a fact must never fail the user's request."""
+async def enqueue_facts(user_id: UUID, facts: list[Fact], source: str = "user") -> int:
     saved = 0
     for fact in facts:
         payload = {
@@ -37,9 +36,12 @@ async def enqueue_facts(user_id: UUID, facts: list[Fact]) -> None:
             "importance": fact.importance,
             "expires_at": fact.expires_at.isoformat() if fact.expires_at else None,
         }
+        if source != "user":
+            payload["source"] = source
         saved += await enqueue(MEMORY_INGEST, payload)
     if saved < len(facts):
         log.warning("queued %d of %d facts (database unavailable?)", saved, len(facts))
+    return saved
 
 
 # ------------------------------------------------------------------ worker side

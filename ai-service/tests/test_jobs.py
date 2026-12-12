@@ -69,3 +69,16 @@ def test_claim_takes_due_jobs_and_expired_leases(monkeypatch):
     [(query, args)] = seen
     assert "status IN ('queued', 'running') AND run_after <= now()" in query
     assert args == (jobs.LEASE_MINUTES,)
+
+
+def test_derived_facts_carry_their_source(monkeypatch):
+    executed = []
+
+    async def fake_execute(query, *args):
+        executed.append(args)
+        return True
+
+    monkeypatch.setattr(db, "execute", fake_execute)
+    facts = [Fact("Finishes tasks before noon", "habit", "medium", None)]
+    assert asyncio.run(jobs.enqueue_facts(USER, facts, source="derived")) == 1
+    assert json.loads(executed[0][1])["source"] == "derived"

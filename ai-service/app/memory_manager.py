@@ -9,6 +9,8 @@ Writes go to PostgreSQL first (source of truth), then Qdrant.
 
 Lifecycle (design doc 7.3): a new memory starts as "candidate" unless its importance is high.
 A candidate becomes "active" (used by the Planner) once it has been seen PROMOTE_AT times.
+Derived facts (from the backend's Analyzer, source "derived") are backed by weeks of data, so they start
+active and promote a matching candidate at once.
 """
 
 import logging
@@ -103,7 +105,7 @@ class MemoryManager:
             text=fact["text"],
             type=fact["type"],
             importance=fact["importance"],
-            status="active" if fact["importance"] == "high" else "candidate",
+            status="active" if _confirmed(fact) else "candidate",
             source=fact.get("source", "user"),
             expires_at=_parse_expiry(fact.get("expires_at")),
         )
@@ -135,8 +137,13 @@ class MemoryManager:
         await self.vectors.set_status(target.id, "archived")
 
 
+def _confirmed(fact: dict) -> bool:
+    """Strong enough to use without waiting for more evidence."""
+    return fact["importance"] == "high" or fact.get("source") == "derived"
+
+
 def _promoted_status(target: Memory, fact: dict) -> str:
-    if target.status == "active" or fact["importance"] == "high":
+    if target.status == "active" or _confirmed(fact):
         return "active"
     return "active" if target.evidence_count + 1 >= PROMOTE_AT else "candidate"
 

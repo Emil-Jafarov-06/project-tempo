@@ -12,7 +12,7 @@ import logging
 from datetime import datetime, timezone
 from uuid import UUID
 
-from app import db, memories
+from app import db, memories, metrics
 from app.llm import LLMError, OllamaClient
 from app.memories import Memory
 from app.vectors import QdrantStore, VectorStoreError
@@ -79,6 +79,7 @@ async def forget_memory(user_id: UUID, memory_id: UUID, vectors: QdrantStore) ->
         await vectors.delete([memory_id])
     except VectorStoreError as exc:  # the row is gone, so the vector can never be used; logged for cleanup
         log.warning("memory deleted but vector not removed: %s", exc)
+    await metrics.record_memory_op("forget")
     return True
 
 

@@ -15,7 +15,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from uuid import UUID
 
-from app import jobs, planner, router
+from app import jobs, metrics, planner, router
 from app.context import build_context, build_router_context
 from app.llm import LLMOutputError, OllamaClient
 from app.memory_access import recall
@@ -110,15 +110,18 @@ async def make_plan(req: MessageRequest, llm: OllamaClient, vectors: QdrantStore
 
         plan, errors = planner.to_plan(proposal, ctx, req)
         if plan is None and not errors:  # the model chose to change nothing, and explained why
+            await metrics.record_plan_outcome("no_change")
             return PlanResult(None, proposal.reply, proposal.reply)
         if plan is not None:
             errors = validate(plan, req)
             if not errors:
+                await metrics.record_plan_outcome("ok" if attempt == 1 else "repaired")
                 return PlanResult(plan, proposal.reply, None)
         if attempt == 1:
             log.info("plan rejected with %d error(s), repairing", len(errors))
 
     log.warning("scheduling_failed after repair: %d error(s)", len(errors))
+    await metrics.record_plan_outcome("rejected", errors)
     reply = explain_failure(errors)
     return PlanResult(None, reply, reply, rejections=tuple(errors))
 

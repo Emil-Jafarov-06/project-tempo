@@ -26,6 +26,7 @@ log = logging.getLogger("ai.worker")
 POLL_SECONDS = 2  # how long to wait when the queue is empty
 EXPIRE_EVERY_SECONDS = 300
 CONSISTENCY_EVERY_SECONDS = 3600
+HEARTBEAT_EVERY_SECONDS = 30
 RETRYABLE = (LLMError, VectorStoreError, MemoryStoreError)
 Handler = Callable[[dict, int], Awaitable[str]]
 
@@ -44,6 +45,8 @@ async def handle(job: Job, handlers: dict[str, Handler]) -> str:
         log.warning("job %s (%s) attempt %d failed: %s -> %s", job.id, job.kind, job.attempts, exc, status)
         return status
     await jobs.finish(job)
+    if job.kind == jobs.MEMORY_INGEST:
+        await metrics.record_memory_op(outcome, job.payload.get("source", "user"))
     log.info("job %s (%s) done: %s", job.id, job.kind, outcome)
     return "done"
 
@@ -55,6 +58,7 @@ async def expire_memories(vectors: QdrantStore) -> int:
             await vectors.set_status(memory_id, "expired")
         except VectorStoreError as exc:  # Postgres is the truth; Qdrant catches up on the next rebuild
             log.warning("could not mark memory expired in qdrant: %s", exc)
+    await metrics.record_memory_op("expire", "system", len(expired or []))
     return len(expired or [])
 
 
@@ -74,8 +78,11 @@ async def check_consistency(vectors: QdrantStore) -> bool:
 
 async def run(handlers: dict[str, Handler], vectors: QdrantStore, stop: asyncio.Event) -> None:
     """Main loop: take a job, process it, repeat. Sleeps briefly when there's nothing to do."""
-    next_expiry = next_check = 0.0
+    next_expiry = next_check = next_beat = 0.0
     while not stop.is_set():
+        if time.monotonic() >= next_beat:
+            await metrics.heartbeat("ai-worker")
+            next_beat = time.monotonic() + HEARTBEAT_EVERY_SECONDS
         if time.monotonic() >= next_check:
             await check_consistency(vectors)
             next_check = time.monotonic() + CONSISTENCY_EVERY_SECONDS

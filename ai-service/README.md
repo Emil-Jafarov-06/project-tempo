@@ -3,11 +3,16 @@
 Turns a user's chat message into a reply, detected events and, when asked, a
 validated schedule proposal. Called only by the Tempo backend.
 
-**Current stage: Step 4 — Memory.** With `AI_MODE=live`, every message goes through the
-Router (intents, events, facts, reply). Facts are queued and turned into memories by the
-background worker (Memory Manager: add / update / merge / archive / confirm). Schedule
-changes recall the user's relevant memories, then go through Planner → Scheduler →
-Validator → one repair round. With `AI_MODE=mock` everything is canned, no GPU needed.
+**Stage 1 complete (Step 5).** With `AI_MODE=live`, every message goes through the
+Router (intents, events, facts, reply). Facts — and derived patterns from the backend's
+Analyzer — are queued and turned into memories by the background worker (Memory Manager:
+add / update / merge / archive / confirm). Schedule changes recall the user's relevant
+memories, then go through Planner → Scheduler → Validator → one repair round; a failed plan
+tells the user the real cause. Monitoring numbers go to `ai.*` tables that the backend's
+Alert Manager reads. With `AI_MODE=mock` everything is canned, no GPU needed.
+
+The whole stack (frontend, backend, AI) can also run from the repo root:
+`docker compose --profile live up -d --build` with `AI_MODE=live` (see the root compose file).
 
 ## Run locally
 
@@ -91,6 +96,23 @@ ruff check . && ruff format --check .
 - Errors: 401 bad token · 422 request does not match the contract · 503 AI dependencies unavailable.
 - Memory endpoints: `GET /v1/users/{id}/memories`, `DELETE /v1/users/{id}/memories/{memory_id}`,
   `DELETE /v1/users/{id}` (account deleted: removes all AI data of that user).
+- `POST /v1/memories/derived` (202): the Analyzer sends strong patterns as sentences,
+  `{"user_id": ..., "facts": [{"text": "Completes most tasks before noon", "type": "habit",
+  "importance": "medium"}]}`. They start active and promote a matching candidate memory.
+
+## Monitoring tables (read by the backend's Alert Manager and Ops Dashboard)
+
+Codes and numbers only, never user text. Created on startup in the shared PostgreSQL.
+
+| Table | One row per | Used by |
+|---|---|---|
+| `ai.llm_calls` | LLM call: component, latency_ms, ok, json_valid, tokens | AI failures, AI slow, invalid output, JSON-valid rate |
+| `ai.plan_outcomes` | planning request: `ok` / `repaired` / `rejected` / `no_change`, reason codes | Scheduling errors, plan rejection rate, repair rate |
+| `ai.memory_ops` | memory change: add / none / update / merge / delete / expire / forget, source | memory operations per day |
+| `ai.heartbeats` | process (`ai-worker`), last_seen, updated every 30 s | Worker alive |
+| `ai.jobs` | queued fact; failed jobs retry after 30 s, then 60 s | oldest queued job |
+
+The worker also logs `memory_consistency mismatch` when PostgreSQL and Qdrant disagree (hourly).
 
 ## Layout
 
@@ -113,9 +135,9 @@ app/
 ├── validator.py  hard rules in plain code: overlaps, breaks, fixed events, work hours, deadlines, past
 ├── mock.py       canned answers in mock mode; keyword fallback if the Router fails
 ├── llm.py        OllamaClient: the only code that calls Ollama (chat_json, embed)
-├── metrics.py    LLMCall + record_llm_call: saves LLM call numbers to ai.llm_calls
+├── metrics.py    monitoring rows: LLM calls, plan outcomes, memory operations, heartbeats
 ├── health.py     readiness checks for Postgres, Qdrant and Ollama
-├── db.py         Postgres connection pool and the `ai` schema (llm_calls, jobs, memories)
+├── db.py         Postgres connection pool and the `ai` schema (tables: see "Monitoring tables")
 └── config.py     settings from env (AI_ prefix)
 tests/           pytest + fixtures (Ollama is faked or scripted, no Docker needed)
 scripts/         export_openapi.py, try_llm.py, eval_planner.py, eval_router.py
@@ -133,4 +155,7 @@ and `pyproject.toml` tells pytest where to find `app`.
 2. ✅ Planner + Validator
 3. ✅ Router / Extractor
 4. ✅ Memory: Qdrant, Memory Manager, worker, recall in the Planner context, memory endpoints
-5. Derived facts, summaries, AI quality metrics
+5. ✅ Derived facts from the Analyzer, AI quality tables for monitoring, clearer planning failures, CI
+
+Not in Stage 1: LLM-written weekly summaries (optional in the design doc; the Analyzer's numbers are
+shown as they are) and LoRA fine-tuning of the Planner (Stage 2).

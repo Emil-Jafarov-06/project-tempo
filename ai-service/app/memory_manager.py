@@ -14,6 +14,7 @@ active and promote a matching candidate at once.
 """
 
 import logging
+import re
 from datetime import datetime
 from pathlib import Path
 from typing import Literal
@@ -30,8 +31,11 @@ log = logging.getLogger("ai.memory")
 
 PROMPT_VERSION = "memory-resolve-v1"
 SYSTEM_PROMPT = (Path(__file__).parent / "prompts" / "memory_resolve.md").read_text(encoding="utf-8")
-SIMILARITY = 0.80  # cosine similarity above which two memories are treated as "about the same thing"
+# Cosine similarity above which two memories may be "about the same thing" (then the LLM decides).
+# Measured with bge-m3: unrelated sentences ~0.50, paraphrases 0.69-0.83, so 0.80 missed many paraphrases.
+SIMILARITY = 0.70
 MAX_SIMILAR = 3
+TYPE_LABEL = re.compile(r"\s*\((?:constraint|preference|habit|goal)\)")
 PROMOTE_AT = 2  # evidence needed before a candidate memory is used by the Planner
 
 
@@ -73,7 +77,7 @@ class MemoryManager:
             await self._archive(target)
             await self._add(fact, user_id, vector, job_id)
         elif decision.action in ("update", "merge"):
-            await self._rewrite(target, decision.text or fact["text"], fact)
+            await self._rewrite(target, _clean(decision.text or fact["text"]), fact)
         else:
             await self._confirm(target, fact)
         return decision.action
@@ -146,6 +150,11 @@ def _promoted_status(target: Memory, fact: dict) -> str:
     if target.status == "active" or _confirmed(fact):
         return "active"
     return "active" if target.evidence_count + 1 >= PROMOTE_AT else "candidate"
+
+
+def _clean(text: str) -> str:
+    """The model sometimes copies the "(habit)" shown after each existing memory into the new sentence."""
+    return TYPE_LABEL.sub("", text).strip()
 
 
 def _parse_expiry(value: str | None) -> datetime | None:

@@ -43,7 +43,8 @@ CREATE TABLE IF NOT EXISTS ai.jobs (
     attempts    integer     NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS jobs_queued ON ai.jobs (created_at) WHERE status = 'queued';
--- Not before this time: a retry waits a little (an outage often lasts seconds), and a running job's lease ends here
+-- Not before this time: a retry waits a little (an outage often lasts seconds),
+-- and a running job's lease ends here
 ALTER TABLE ai.jobs ADD COLUMN IF NOT EXISTS run_after timestamptz NOT NULL DEFAULT now();
 
 -- What Tempo knows about each user. Source of truth; Qdrant only holds a vector per row (same id).

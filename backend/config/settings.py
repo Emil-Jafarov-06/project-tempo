@@ -7,6 +7,9 @@ from pathlib import Path
 import dj_database_url
 from dotenv import load_dotenv
 
+from apps.monitoring.logging_setup import configure_logging
+from apps.monitoring.sentry_setup import init as init_sentry
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")
 
@@ -35,9 +38,11 @@ INSTALLED_APPS = [
     # Local apps
     "apps.core",
     "apps.accounts",
+    "apps.monitoring",
 ]
 
 MIDDLEWARE = [
+    "apps.monitoring.middleware.MonitoringMiddleware",  # FIRST: request ID, latency metrics, user_id in logs
     "corsheaders.middleware.CorsMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
@@ -142,3 +147,19 @@ SPECTACULAR_SETTINGS = {
 AI_SERVICE_URL = os.environ.get("AI_SERVICE_URL", "http://localhost:8001").rstrip("/")
 AI_INTERNAL_TOKEN = os.environ.get("AI_INTERNAL_TOKEN", "change-me")
 AI_SERVICE_TIMEOUT_SECONDS = float(os.environ.get("AI_SERVICE_TIMEOUT_SECONDS", "65"))
+
+# ---------------------------------------------------------------- Monitoring (apps.monitoring)
+# JSON logs with request_id on every line, and Sentry with a PII scrubber (off without SENTRY_DSN).
+configure_logging(os.environ.get("TEMPO_COMPONENT", "backend"), os.environ.get("LOG_LEVEL", "INFO"))
+init_sentry(
+    os.environ.get("SENTRY_DSN", ""),
+    os.environ.get("TEMPO_ENV", "dev"),
+    component=os.environ.get("TEMPO_COMPONENT", "backend"),
+)
+
+# Cookies. The CSRF cookie must stay readable by JS; the session cookie must not.
+SESSION_COOKIE_HTTPONLY = True
+SESSION_COOKIE_SECURE = not DEBUG
+SESSION_COOKIE_SAMESITE = "Lax"
+CSRF_COOKIE_SECURE = not DEBUG
+CSRF_COOKIE_SAMESITE = "Lax"

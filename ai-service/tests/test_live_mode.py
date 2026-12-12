@@ -27,6 +27,7 @@ def live(monkeypatch):
 
     def use(llm):
         monkeypatch.setattr(main.app.state, "llm", llm, raising=False)
+        monkeypatch.setattr(main.app.state, "vectors", None, raising=False)  # no memory in these tests
 
     return use
 
@@ -38,7 +39,7 @@ def test_live_plan(client, auth, base_request, live):
     data = r.json()
     assert data["plan"]["operations"][0]["event_id"] == "22222222-2222-4222-8222-222222222222"
     assert data["plan"]["operations"][0]["start"] == "2026-11-27T09:00:00+04:00"
-    assert data["model_version"] == "qwen3:8b+router-v3+planner-v4"
+    assert data["model_version"] == "qwen3.5:9b+router-v3+planner-v7"
 
 
 def test_live_outage_returns_503(client, auth, base_request, live):

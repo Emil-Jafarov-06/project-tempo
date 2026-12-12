@@ -14,10 +14,11 @@ import time
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 
-from app import db, jobs, memories, metrics
+from app import db, jobs, memories, metrics, sentry_setup
 from app.config import get_settings
 from app.jobs import Job
 from app.llm import LLMError, OllamaClient
+from app.logging_setup import configure_logging
 from app.memory_manager import MemoryManager, MemoryStoreError
 from app.vectors import QdrantStore, VectorStoreError
 
@@ -103,7 +104,8 @@ async def run(handlers: dict[str, Handler], vectors: QdrantStore, stop: asyncio.
 
 async def main() -> None:
     settings = get_settings()
-    logging.basicConfig(level=settings.log_level, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    configure_logging("ai-worker", settings.log_level)  # JSON lines, same format as the service
+    sentry_setup.init(settings.sentry_dsn, settings.environment, component="ai-worker")
     await db.connect(settings.database_url)
     llm = OllamaClient(
         base_url=settings.ollama_url,

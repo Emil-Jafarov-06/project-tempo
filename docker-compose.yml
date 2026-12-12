@@ -42,6 +42,8 @@ services:
       AI_DATABASE_URL: postgresql://tempo:tempo@postgres:5432/tempo
       AI_OLLAMA_URL: ${AI_OLLAMA_URL:-http://ollama:11434}
       AI_QDRANT_URL: ${AI_QDRANT_URL:-http://qdrant:6333}
+      AI_SENTRY_DSN: ${AI_SENTRY_DSN:-}
+      AI_ENVIRONMENT: ${TEMPO_ENV:-dev}
     depends_on:
       postgres:
         condition: service_healthy

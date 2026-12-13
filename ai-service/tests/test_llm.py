@@ -54,7 +54,10 @@ def test_chat_json_sends_schema_and_parses_answer():
     assert sent["format"] == Capital.model_json_schema()
     assert sent["think"] is False
     assert sent["stream"] is False
-    assert sent["options"]["num_ctx"] == 8192
+    assert sent["options"]["num_ctx"] == 6144
+    assert (
+        sent["options"]["num_predict"] == 1536
+    )  # a runaway answer is cut off instead of hitting the timeout
 
 
 def test_successful_call_is_recorded():

@@ -5,3 +5,4 @@ pydantic-settings>=2.3
 tzdata>=2024.1
 httpx>=0.27
 asyncpg>=0.29
+sentry-sdk>=2.0   # optional at runtime: only used when AI_SENTRY_DSN is set

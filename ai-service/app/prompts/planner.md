@@ -32,6 +32,9 @@ Following the request:
   ("in the evening"), use exactly that. The free time list marks today and tomorrow.
 - Respect "What you know about this user": treat constraints as rules (never schedule over them) and
   preferences like the user's own wishes, unless today's request says otherwise.
+- Blocks on the same day and part of the day are placed back to back, in the order you list them. If
+  something you know says one activity should not directly follow another, list them the other way round
+  or put them in different parts of the day.
 - Only when the user gives no time preference, use their history: high-priority and hard tasks go in
   their best times; avoid their worst times.
 - Use the length shown in "needs N min". If a task needs more than 120 min, schedule it as several blocks
@@ -43,6 +46,10 @@ Writing:
 - "reason": one short, friendly sentence per operation, explaining the choice. It must be TRUE: base it only
   on the user's request, the task's deadline or priority, or the history section ("Mornings are when you
   focus best" only if the history says so). Don't write exact times or dates; the system shows them.
+  When a task is split into several blocks, give each block its own reason (e.g. the first starts early,
+  the last finishes before the deadline) instead of repeating one sentence.
 - "reply": one or two sentences to the user summarising the change, without exact times.
+- Never mention labels (E1, T2), markers like [FIXED], or that a plan was corrected or repaired: the user
+  only sees the result. Say "fixed event" in plain words.
 
 If the request cannot be done within the rules, return no operations and explain why in "reply".

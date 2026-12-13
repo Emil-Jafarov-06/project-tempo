@@ -54,6 +54,7 @@ async def main() -> None:
         settings.embed_model,
         timeout_seconds=settings.llm_timeout_seconds,
         context_tokens=settings.llm_context_tokens,
+        max_output_tokens=settings.llm_max_output_tokens,
     )
 
     passed, seconds = 0, []

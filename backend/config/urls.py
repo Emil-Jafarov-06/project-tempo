@@ -6,7 +6,11 @@ from django.contrib import admin
 from django.urls import include, path
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 
+from apps.monitoring import health
+
 urlpatterns = [
+    path("health/live", health.live),  # for the Watchdog; /api/health/ stays as is
+    path("health/ready", health.ready),
     path("admin/", admin.site.urls),
     path("api/", include("apps.core.urls")),
     path("api/", include("apps.accounts.urls")),

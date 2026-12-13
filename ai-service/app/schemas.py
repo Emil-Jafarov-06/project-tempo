@@ -196,3 +196,24 @@ class MemoryOut(Model):
     expires_at: AwareDatetime | None = None
     created_at: AwareDatetime
     updated_at: AwareDatetime
+
+
+class DerivedFact(Model):
+    """A strong, data-backed pattern from the backend's Analyzer, written as one sentence.
+
+    Example: {"text": "Completes most tasks before noon", "type": "habit", "importance": "medium"}
+    """
+
+    text: str = Field(min_length=3, max_length=300)
+    type: Literal["constraint", "preference", "habit", "goal"] = "habit"
+    importance: Literal["high", "medium", "low"] = "medium"
+    expires_at: AwareDatetime | None = None
+
+
+class DerivedMemoriesRequest(Model):
+    user_id: UUID
+    facts: list[DerivedFact] = Field(min_length=1, max_length=20)
+
+
+class DerivedMemoriesResponse(Model):
+    queued: int  # facts accepted; the Memory Manager processes them in the background

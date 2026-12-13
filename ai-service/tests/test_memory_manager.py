@@ -147,3 +147,37 @@ def test_database_failure_raises_so_the_job_is_retried(monkeypatch, rows):
     monkeypatch.setattr(memories, "insert", broken_insert)
     with pytest.raises(MemoryStoreError):
         run(MemoryManager(ScriptedLLM(), FakeVectors()).ingest(fact(), job_id=8))
+
+
+# ------------------------------------------------------------------ derived facts (from the Analyzer)
+
+
+def test_derived_fact_starts_active(rows):
+    run(
+        MemoryManager(ScriptedLLM(), FakeVectors()).ingest(
+            fact("Finishes tasks before noon", source="derived"), 4
+        )
+    )
+    [memory] = rows.values()
+    assert memory.status == "active" and memory.source == "derived"
+
+
+def test_derived_fact_promotes_a_matching_candidate_at_once(rows):
+    existing(rows, text="Likes mornings", evidence=1)
+    llm = ScriptedLLM(
+        {"action": "merge", "memory": "M1", "text": "Likes mornings and finishes tasks before noon"}
+    )
+    vectors = FakeVectors(hits=[(OLD, 0.81)])
+    run(MemoryManager(llm, vectors).ingest(fact("Finishes tasks before noon", source="derived"), job_id=5))
+    assert rows[OLD].status == "active" and rows[OLD].evidence_count == 2
+    assert vectors.upserts[-1] == (OLD, "active")
+
+
+def test_type_label_copied_by_the_model_is_removed(rows):
+    # live test: the model wrote "...right after it (habit), and feels too tired..."
+    existing(rows, text="Can't study right after the gym")
+    llm = ScriptedLLM(
+        {"action": "merge", "memory": "M1", "text": "Can't study right after the gym (habit), ever"}
+    )
+    run(MemoryManager(llm, FakeVectors(hits=[(OLD, 0.9)])).ingest(fact("Too tired after workouts"), job_id=6))
+    assert rows[OLD].text == "Can't study right after the gym, ever"

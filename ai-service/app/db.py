@@ -32,6 +32,17 @@ CREATE TABLE IF NOT EXISTS ai.llm_calls (
     json_valid  boolean,                -- null for calls that don't return JSON (embeddings)
     tokens      integer
 );
+CREATE INDEX IF NOT EXISTS llm_calls_created ON ai.llm_calls (created_at);
+
+-- One row per plan request: valid on the first try, repaired in the second round, or rejected.
+-- reasons holds short codes only (see app/reasons.py), never validator messages.
+CREATE TABLE IF NOT EXISTS ai.plan_outcomes (
+    id          bigserial PRIMARY KEY,
+    created_at  timestamptz NOT NULL DEFAULT now(),
+    outcome     text        NOT NULL,   -- valid | repaired | rejected
+    reasons     text[]      NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS plan_outcomes_created ON ai.plan_outcomes (created_at);
 
 -- Background work waiting to run, e.g. facts for the Memory Manager.
 CREATE TABLE IF NOT EXISTS ai.jobs (
@@ -43,6 +54,9 @@ CREATE TABLE IF NOT EXISTS ai.jobs (
     attempts    integer     NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS jobs_queued ON ai.jobs (created_at) WHERE status = 'queued';
+-- Not before this time: a retry waits a little (an outage often lasts seconds),
+-- and a running job's lease ends here
+ALTER TABLE ai.jobs ADD COLUMN IF NOT EXISTS run_after timestamptz NOT NULL DEFAULT now();
 
 -- What Tempo knows about each user. Source of truth; Qdrant only holds a vector per row (same id).
 CREATE TABLE IF NOT EXISTS ai.memories (
@@ -59,6 +73,30 @@ CREATE TABLE IF NOT EXISTS ai.memories (
     updated_at      timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS memories_by_user ON ai.memories (user_id, status);
+
+-- Monitoring (design doc 9.1). The backend's Alert Manager and Ops Dashboard read these tables directly;
+-- they hold codes and counts only, never user text.
+CREATE TABLE IF NOT EXISTS ai.plan_outcomes (
+    id          bigserial PRIMARY KEY,
+    created_at  timestamptz NOT NULL DEFAULT now(),
+    outcome     text        NOT NULL,                 -- ok | repaired | rejected | no_change
+    reasons     text[]      NOT NULL DEFAULT '{}'     -- error codes of the last attempt, e.g. {deadline}
+);
+CREATE INDEX IF NOT EXISTS plan_outcomes_time ON ai.plan_outcomes (created_at);
+
+CREATE TABLE IF NOT EXISTS ai.memory_ops (
+    id          bigserial PRIMARY KEY,
+    created_at  timestamptz NOT NULL DEFAULT now(),
+    op          text        NOT NULL,  -- add | none | update | merge | delete | expire | forget
+    source      text        NOT NULL DEFAULT 'user'   -- user | derived | system
+);
+CREATE INDEX IF NOT EXISTS memory_ops_time ON ai.memory_ops (created_at);
+
+-- Last sign of life per process, for the Watchdog's "Worker alive" rule.
+CREATE TABLE IF NOT EXISTS ai.heartbeats (
+    component   text        PRIMARY KEY,              -- ai-worker
+    last_seen   timestamptz NOT NULL
+);
 """
 
 _pool: asyncpg.Pool | None = None

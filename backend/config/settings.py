@@ -35,6 +35,7 @@ INSTALLED_APPS = [
     "corsheaders",
     "rest_framework",
     "drf_spectacular",
+    "django_q",
     # Local apps
     "apps.core",
     "apps.accounts",
@@ -42,7 +43,8 @@ INSTALLED_APPS = [
 ]
 
 MIDDLEWARE = [
-    "apps.monitoring.middleware.MonitoringMiddleware",  # FIRST: request ID, latency metrics, user_id in logs
+    # FIRST: request ID, latency metrics, user_id in logs
+    "apps.monitoring.middleware.MonitoringMiddleware",
     "corsheaders.middleware.CorsMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
@@ -122,9 +124,7 @@ REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": (
         "rest_framework_simplejwt.authentication.JWTAuthentication",
     ),
-    "DEFAULT_PERMISSION_CLASSES": (
-        "rest_framework.permissions.IsAuthenticated",
-    ),
+    "DEFAULT_PERMISSION_CLASSES": ("rest_framework.permissions.IsAuthenticated",),
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
 }
 
@@ -136,8 +136,7 @@ SIMPLE_JWT = {
 SPECTACULAR_SETTINGS = {
     "TITLE": "Tempo Backend API",
     "DESCRIPTION": (
-        "Django + DRF API for Project Tempo "
-        "(auth, tasks, calendar, chat, plan review, insights)."
+        "Django + DRF API for Project Tempo (auth, tasks, calendar, chat, plan review, insights)."
     ),
     "VERSION": "0.1.0",
     "SERVE_INCLUDE_SCHEMA": False,
@@ -156,6 +155,21 @@ init_sentry(
     os.environ.get("TEMPO_ENV", "dev"),
     component=os.environ.get("TEMPO_COMPONENT", "backend"),
 )
+
+QDRANT_URL = os.environ.get("QDRANT_URL", "http://qdrant:6333")
+ALERT_EMAIL = os.environ.get("ALERT_EMAIL", "")  # last-resort fallback when Telegram fails
+
+# Background jobs (heartbeat, Alert Manager). Queue is in PostgreSQL (no Redis needed).
+# Worker command: python manage.py qcluster  (`backend-worker` in docker-compose.yml)
+Q_CLUSTER = {
+    "name": "tempo",
+    "orm": "default",
+    "workers": 2,
+    "timeout": 60,
+    "retry": 120,
+    "queue_limit": 50,
+    "catch_up": False,  # run each schedule once after downtime instead of replaying missed runs
+}
 
 # Cookies. The CSRF cookie must stay readable by JS; the session cookie must not.
 SESSION_COOKIE_HTTPONLY = True

@@ -68,6 +68,27 @@ services:
       ai-service:
         condition: service_started
 
+  # Background jobs: Alert Manager (every minute), heartbeat, pruning. Same image as the backend.
+  backend-worker:
+    build: ./backend
+    command: ["sh", "-c", "python manage.py setup_monitoring_schedules && python manage.py qcluster"]
+    environment:
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:-dev-insecure-change-me}
+      DATABASE_URL: postgresql://tempo:tempo@postgres:5432/tempo
+      AI_SERVICE_URL: http://ai-service:8001
+      QDRANT_URL: http://qdrant:6333
+      TEMPO_COMPONENT: worker
+      SENTRY_DSN: ${SENTRY_DSN:-}
+      TEMPO_ENV: ${TEMPO_ENV:-dev}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+    depends_on:
+      backend:
+        condition: service_healthy   # the backend container runs the migrations first
+    healthcheck:
+      disable: true   # the image's HEALTHCHECK probes the web server, which this container does not run
+    restart: unless-stopped
+
   # Health Watchdog: separate on purpose, so it still alerts when the backend or the worker is down.
   watchdog:
     build: ./monitoring/watchdog

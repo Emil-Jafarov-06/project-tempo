@@ -31,15 +31,24 @@ class MonitoringMiddleware:
             return response
         finally:
             duration = time.perf_counter() - started
-            if not request.path.startswith("/health/"):  # probes would skew latency and flood the table
+            if not request.path.startswith(
+                "/health/"
+            ):  # probes would skew latency and flood the table
                 match = getattr(request, "resolver_match", None)
-                route = match.view_name if match and match.view_name else "unmatched"  # a name, never a raw path
+                route = (
+                    match.view_name if match and match.view_name else "unmatched"
+                )  # a name, never a raw path
                 record("api.latency_s", duration, route=route, method=request.method, status=status)
                 if status >= 500:  # also works when DRF turns an exception into a 500 response
                     record("api.unhandled_error", 1, route=route, status=status)
                 log.info(
                     "request.done",
-                    extra=fields(method=request.method, route=route, status=status, duration_ms=int(duration * 1000)),
+                    extra=fields(
+                        method=request.method,
+                        route=route,
+                        status=status,
+                        duration_ms=int(duration * 1000),
+                    ),
                 )
             request_id_var.reset(rid_token)
             user_id_var.reset(uid_token)

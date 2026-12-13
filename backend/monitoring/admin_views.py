@@ -1,4 +1,4 @@
-"""Staff-only Ops Dashboard: service status, latest alerts, metric chart, weekly AI quality report."""
+"""Staff-only Ops Dashboard: status, alerts, latency chart, and AI quality."""
 
 from django.core.exceptions import PermissionDenied
 from django.shortcuts import render
@@ -10,16 +10,19 @@ from monitoring.models import AlertEvent, Heartbeat
 
 # 7-day AI quality report. Rates are fractions (0.93 = 93%); None when there is no data yet.
 LLM_SQL = """
-SELECT count(*) FILTER (WHERE ok)                                                       AS calls,
-       avg(latency_ms) / 1000.0                                                         AS avg_seconds,
+SELECT count(*) FILTER (WHERE ok)                                            AS calls,
+       avg(latency_ms) / 1000.0                                              AS avg_seconds,
        1 - count(*) FILTER (WHERE json_valid IS FALSE)::float
-           / nullif(count(*) FILTER (WHERE ok AND json_valid IS NOT NULL), 0)           AS json_valid_rate
+           / nullif(count(*) FILTER (WHERE ok AND json_valid IS NOT NULL), 0)
+                                                                             AS json_valid_rate
 FROM ai.llm_calls WHERE created_at >= now() - interval '7 days'
 """
 PLAN_SQL = """
-SELECT count(*)                                                                         AS plans,
-       count(*) FILTER (WHERE outcome = 'repaired')::float / nullif(count(*), 0)        AS repair_rate,
-       count(*) FILTER (WHERE outcome = 'rejected')::float / nullif(count(*), 0)        AS rejection_rate
+SELECT count(*)                                                              AS plans,
+       count(*) FILTER (WHERE outcome = 'repaired')::float
+           / nullif(count(*), 0)                                             AS repair_rate,
+       count(*) FILTER (WHERE outcome = 'rejected')::float
+           / nullif(count(*), 0)                                             AS rejection_rate
 FROM ai.plan_outcomes WHERE created_at >= now() - interval '7 days'
 """
 DECISION_SQL = """
@@ -35,8 +38,13 @@ SELECT date_trunc('day', ts)::date, labels->>'op', count(*) FROM monitoring_metr
 WHERE name = 'memory.op' AND ts >= now() - interval '7 days' GROUP BY 1, 2 ORDER BY 1 DESC
 """
 LATENCY_SQL = """
-SELECT to_char(date_trunc('minute', ts), 'HH24:MI'), round(avg(value)::numeric, 3) FROM monitoring_metric
-WHERE name = 'api.latency_s' AND ts >= now() - interval '1 hour' GROUP BY date_trunc('minute', ts) ORDER BY 1
+SELECT to_char(date_trunc('minute', ts), 'HH24:MI'),
+       round(avg(value)::numeric, 3)
+FROM monitoring_metric
+WHERE name = 'api.latency_s'
+  AND ts >= now() - interval '1 hour'
+GROUP BY date_trunc('minute', ts)
+ORDER BY 1
 """
 
 
@@ -57,7 +65,9 @@ def ops_dashboard(request):
             "Qdrant": _timed(_check_qdrant),
             "Ollama": _timed(_check_ollama),
         },
-        "heartbeats": {b.component: int((now - b.last_seen).total_seconds()) for b in Heartbeat.objects.all()},
+        "heartbeats": {
+            b.component: int((now - b.last_seen).total_seconds()) for b in Heartbeat.objects.all()
+        },
         "alerts": AlertEvent.objects.order_by("-ts")[:20],
         "latency": [[label, float(value)] for label, value in rows(LATENCY_SQL)],
         "llm": llm,

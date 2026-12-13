@@ -1,4 +1,4 @@
-"""The alert state machine: fire once, stay quiet during the cooldown, remind after 15 minutes, resolve."""
+"""Alert state machine tests: fire, cooldown, 15-minute reminders, and resolve."""
 
 from datetime import datetime, timedelta
 

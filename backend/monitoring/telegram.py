@@ -44,7 +44,9 @@ def _default_fallback(text: str) -> None:
     from django.core.mail import send_mail
 
     if getattr(settings, "ALERT_EMAIL", ""):
-        send_mail("Tempo alert (Telegram failed)", text, None, [settings.ALERT_EMAIL], fail_silently=True)
+        send_mail(
+            "Tempo alert (Telegram failed)", text, None, [settings.ALERT_EMAIL], fail_silently=True
+        )
 
 
 def notify(text: str, send=send_telegram, sleep=time.sleep, fallback=_default_fallback) -> str:
@@ -53,5 +55,7 @@ def notify(text: str, send=send_telegram, sleep=time.sleep, fallback=_default_fa
             return "telegram"
         if attempt < 2:
             sleep(1)
-    fallback("[ALERT] Tempo monitoring could not deliver Telegram alerts after 3 attempts.\n" + text)
+    fallback(
+        "[ALERT] Tempo monitoring could not deliver Telegram alerts after 3 attempts.\n" + text
+    )
     return "fallback"

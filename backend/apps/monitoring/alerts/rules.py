@@ -51,7 +51,11 @@ def app_errors(now):
         "SELECT count(*) FROM monitoring_metric WHERE name = 'api.unhandled_error' AND ts >= %s",
         [now - minutes(5)],
     )[0]
-    return [Hit(f"Tempo backend error spike: {count} errors in the last 5 minutes.")] if count >= 10 else []
+    return (
+        [Hit(f"Tempo backend error spike: {count} errors in the last 5 minutes.")]
+        if count >= 10
+        else []
+    )
 
 
 @rule("failed_logins", "WARNING")
@@ -61,7 +65,10 @@ def failed_logins(now):
            WHERE name = 'auth.login_failed' AND ts >= %s GROUP BY 1 HAVING count(*) >= 10""",
         [now - minutes(5)],
     )
-    return [Hit(f"Possible brute-force login attempt detected for account {ref}.", key=ref) for ref, _ in found]
+    return [
+        Hit(f"Possible brute-force login attempt detected for account {ref}.", key=ref)
+        for ref, _ in found
+    ]
 
 
 @rule("ai_failures", "ALERT")
@@ -73,7 +80,11 @@ def ai_failures(now):
         [now - minutes(5)],
     )[0]
     if total >= 10 and failed / total > 0.20:
-        return [Hit(f"Tempo AI service failure rate is {round(100 * failed / total)}%. Check Ollama and model availability.")]
+        return [
+            Hit(
+                f"Tempo AI service failure rate is {round(100 * failed / total)}%. Check Ollama and model availability."
+            )
+        ]
     return []
 
 
@@ -102,7 +113,11 @@ def invalid_ai_output(now):
         [now - minutes(30)],
     )[0]
     if total >= 20 and bad / total > 0.10:
-        return [Hit(f"AI output format degraded: {round(100 * bad / total)}% of outputs failed the JSON schema.")]
+        return [
+            Hit(
+                f"AI output format degraded: {round(100 * bad / total)}% of outputs failed the JSON schema."
+            )
+        ]
     return []
 
 
@@ -120,7 +135,11 @@ def scheduling_errors(now):
         return []
     _, rejected = _plan_counts(now, minutes(5))
     if rejected:
-        return [Hit("Tempo scheduling validation failed. Invalid schedule rejected; check scheduling logic.")]
+        return [
+            Hit(
+                "Tempo scheduling validation failed. Invalid schedule rejected; check scheduling logic."
+            )
+        ]
     return []
 
 
@@ -131,7 +150,11 @@ def plan_rejection_rate(now):
     total, rejected = _plan_counts(now, timedelta(hours=1))
     # The minimum of 5 plans is an addition to the design doc, so one rejected plan out of two pages nobody.
     if total >= 5 and rejected / total > 0.15:
-        return [Hit(f"Planner quality dropped: {round(100 * rejected / total)}% of plans rejected in the last hour.")]
+        return [
+            Hit(
+                f"Planner quality dropped: {round(100 * rejected / total)}% of plans rejected in the last hour."
+            )
+        ]
     return []
 
 
@@ -145,7 +168,10 @@ def background_jobs(now):
            WHERE rn <= 3 GROUP BY job HAVING count(*) = 3 AND bool_and(NOT ok)""",
         [now - timedelta(days=2)],
     )
-    return [Hit(f'Tempo background job "{job}" failed 3 consecutive times.', key=job) for (job,) in found]
+    return [
+        Hit(f'Tempo background job "{job}" failed 3 consecutive times.', key=job)
+        for (job,) in found
+    ]
 
 
 @rule("memory_consistency", "WARNING")
@@ -156,5 +182,9 @@ def memory_consistency(now):
         [now - timedelta(hours=26)],
     )
     if found and found[0][0] != found[0][1]:
-        return [Hit(f"Qdrant out of sync (PostgreSQL {found[0][0]}, Qdrant {found[0][1]}); rebuild the index.")]
+        return [
+            Hit(
+                f"Qdrant out of sync (PostgreSQL {found[0][0]}, Qdrant {found[0][1]}); rebuild the index."
+            )
+        ]
     return []

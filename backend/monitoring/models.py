@@ -25,7 +25,9 @@ class AlertState(models.Model):
     """Current state of one alert (rule + key). Used for cooldown and [RESOLVED]."""
 
     rule = models.CharField(max_length=64)
-    key = models.CharField(max_length=64, blank=True, default="")  # account ref for per-account rules
+    key = models.CharField(
+        max_length=64, blank=True, default=""
+    )  # account ref for per-account rules
     severity = models.CharField(max_length=8)
     state = models.CharField(max_length=8, default="ok")  # "firing" or "ok"
     message = models.CharField(max_length=300, blank=True)

@@ -71,4 +71,6 @@ def ready(request):
         if ai_age is not None:
             info["ai_worker_age_s"] = ai_age
     status = "ok" if healthy else "degraded"
-    return JsonResponse({"status": status, "checks": checks, "info": info}, status=200 if healthy else 503)
+    return JsonResponse(
+        {"status": status, "checks": checks, "info": info}, status=200 if healthy else 503
+    )

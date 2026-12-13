@@ -14,6 +14,10 @@ def on_login_failed(sender, credentials, request=None, **kwargs):
     """Store the internal user ID, or a short hash for unknown accounts. Never the typed email or username."""
     User = get_user_model()
     typed = (credentials.get(User.USERNAME_FIELD) or credentials.get("username") or "").lower()
-    user_id = User.objects.filter(**{User.USERNAME_FIELD: typed}).values_list("pk", flat=True).first() if typed else None
+    user_id = (
+        User.objects.filter(**{User.USERNAME_FIELD: typed}).values_list("pk", flat=True).first()
+        if typed
+        else None
+    )
     user_ref = str(user_id) if user_id else "h:" + hashlib.sha256(typed.encode()).hexdigest()[:10]
     record("auth.login_failed", 1, user_ref=user_ref)

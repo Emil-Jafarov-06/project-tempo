@@ -52,7 +52,9 @@ class RuleTests(TestCase):
         for minute in (0, 5, 16):  # failures keep arriving
             self.seed_llm(self.now + minutes(minute), total=12, failed=6)
             engine.run_once(self.now + minutes(minute), send=self.send)
-        engine.run_once(self.now + minutes(23), send=self.send)  # the 5-minute window is empty again
+        engine.run_once(
+            self.now + minutes(23), send=self.send
+        )  # the 5-minute window is empty again
         self.assertEqual([m.split("]")[0] for m in self.sent], ["[ALERT", "[ALERT", "[RESOLVED"])
         self.assertIn("still firing", self.sent[1])
         self.assertEqual(AlertEvent.objects.count(), 3)
@@ -64,17 +66,24 @@ class RuleTests(TestCase):
 
     def test_scheduling_error_fires_on_any_rejected_plan(self):
         with connection.cursor() as cursor:
-            cursor.execute("INSERT INTO ai.plan_outcomes (created_at, outcome) VALUES (%s, 'rejected')", [self.now])
+            cursor.execute(
+                "INSERT INTO ai.plan_outcomes (created_at, outcome) VALUES (%s, 'rejected')",
+                [self.now],
+            )
         engine.run_once(self.now + minutes(1), send=self.send)
         self.assertTrue(any("scheduling validation failed" in m for m in self.sent))
 
     def test_api_slow_needs_five_slow_minutes(self):
         start = self.now.replace(second=0, microsecond=0) - minutes(5)
         for i in range(4):
-            Metric.objects.create(ts=start + minutes(i) + timedelta(seconds=10), name="api.latency_s", value=4.0)
+            Metric.objects.create(
+                ts=start + minutes(i) + timedelta(seconds=10), name="api.latency_s", value=4.0
+            )
         engine.run_once(self.now, send=self.send)
         self.assertFalse(any("API is slow" in m for m in self.sent))
-        Metric.objects.create(ts=start + minutes(4) + timedelta(seconds=10), name="api.latency_s", value=4.0)
+        Metric.objects.create(
+            ts=start + minutes(4) + timedelta(seconds=10), name="api.latency_s", value=4.0
+        )
         engine.run_once(self.now, send=self.send)
         self.assertTrue(any("API is slow" in m for m in self.sent))
 
@@ -89,6 +98,8 @@ class RuleTests(TestCase):
 
     def test_job_failing_three_times_in_a_row(self):
         for i, ok in enumerate([True, False, False, False]):
-            Metric.objects.create(ts=self.now - minutes(10 - i), name="job.run", labels={"job": "analyzer", "ok": ok})
+            Metric.objects.create(
+                ts=self.now - minutes(10 - i), name="job.run", labels={"job": "analyzer", "ok": ok}
+            )
         engine.run_once(self.now, send=self.send)
         self.assertTrue(any('job "analyzer" failed 3 consecutive' in m for m in self.sent))

@@ -7,6 +7,9 @@ from pathlib import Path
 import dj_database_url
 from dotenv import load_dotenv
 
+from apps.monitoring.logging_setup import configure_logging
+from apps.monitoring.sentry_setup import init as init_sentry
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")
 
@@ -32,12 +35,16 @@ INSTALLED_APPS = [
     "corsheaders",
     "rest_framework",
     "drf_spectacular",
+    "django_q",
     # Local apps
     "apps.core",
     "apps.accounts",
+    "apps.monitoring",
 ]
 
 MIDDLEWARE = [
+    # FIRST: request ID, latency metrics, user_id in logs
+    "apps.monitoring.middleware.MonitoringMiddleware",
     "corsheaders.middleware.CorsMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
@@ -117,9 +124,7 @@ REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": (
         "rest_framework_simplejwt.authentication.JWTAuthentication",
     ),
-    "DEFAULT_PERMISSION_CLASSES": (
-        "rest_framework.permissions.IsAuthenticated",
-    ),
+    "DEFAULT_PERMISSION_CLASSES": ("rest_framework.permissions.IsAuthenticated",),
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
 }
 
@@ -131,8 +136,7 @@ SIMPLE_JWT = {
 SPECTACULAR_SETTINGS = {
     "TITLE": "Tempo Backend API",
     "DESCRIPTION": (
-        "Django + DRF API for Project Tempo "
-        "(auth, tasks, calendar, chat, plan review, insights)."
+        "Django + DRF API for Project Tempo (auth, tasks, calendar, chat, plan review, insights)."
     ),
     "VERSION": "0.1.0",
     "SERVE_INCLUDE_SCHEMA": False,
@@ -142,3 +146,34 @@ SPECTACULAR_SETTINGS = {
 AI_SERVICE_URL = os.environ.get("AI_SERVICE_URL", "http://localhost:8001").rstrip("/")
 AI_INTERNAL_TOKEN = os.environ.get("AI_INTERNAL_TOKEN", "change-me")
 AI_SERVICE_TIMEOUT_SECONDS = float(os.environ.get("AI_SERVICE_TIMEOUT_SECONDS", "65"))
+
+# ---------------------------------------------------------------- Monitoring (apps.monitoring)
+# JSON logs with request_id on every line, and Sentry with a PII scrubber (off without SENTRY_DSN).
+configure_logging(os.environ.get("TEMPO_COMPONENT", "backend"), os.environ.get("LOG_LEVEL", "INFO"))
+init_sentry(
+    os.environ.get("SENTRY_DSN", ""),
+    os.environ.get("TEMPO_ENV", "dev"),
+    component=os.environ.get("TEMPO_COMPONENT", "backend"),
+)
+
+QDRANT_URL = os.environ.get("QDRANT_URL", "http://qdrant:6333")
+ALERT_EMAIL = os.environ.get("ALERT_EMAIL", "")  # last-resort fallback when Telegram fails
+
+# Background jobs (heartbeat, Alert Manager). Queue is in PostgreSQL (no Redis needed).
+# Worker command: python manage.py qcluster  (`backend-worker` in docker-compose.yml)
+Q_CLUSTER = {
+    "name": "tempo",
+    "orm": "default",
+    "workers": 2,
+    "timeout": 60,
+    "retry": 120,
+    "queue_limit": 50,
+    "catch_up": False,  # run each schedule once after downtime instead of replaying missed runs
+}
+
+# Cookies. The CSRF cookie must stay readable by JS; the session cookie must not.
+SESSION_COOKIE_HTTPONLY = True
+SESSION_COOKIE_SECURE = not DEBUG
+SESSION_COOKIE_SAMESITE = "Lax"
+CSRF_COOKIE_SECURE = not DEBUG
+CSRF_COOKIE_SAMESITE = "Lax"

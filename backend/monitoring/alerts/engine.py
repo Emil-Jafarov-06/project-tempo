@@ -43,27 +43,42 @@ def run_once(now=None, send=notify) -> None:
             sentry_sdk.capture_exception(exc)
             continue
         for key, hit in hits.items():
-            state, _ = AlertState.objects.get_or_create(rule=name, key=key, defaults={"severity": severity})
+            state, _ = AlertState.objects.get_or_create(
+                rule=name, key=key, defaults={"severity": severity}
+            )
             action = next_action(True, state.state, state.last_sent_at, now)
             if action == "fire":
                 state.state, state.first_fired_at, state.last_sent_at = "firing", now, None
             if action:
                 via = send(format_message(severity, action, hit.message))
                 AlertEvent.objects.create(
-                    ts=now, rule=name, severity=severity, kind="fired" if action == "fire" else "reminder",
-                    message=hit.message, via=via,
+                    ts=now,
+                    rule=name,
+                    severity=severity,
+                    kind="fired" if action == "fire" else "reminder",
+                    message=hit.message,
+                    via=via,
                 )  # fmt: skip
                 state.last_sent_at = now
             state.message = hit.message
             state.save()
-        for state in AlertState.objects.filter(rule=name, state="firing").exclude(key__in=list(hits)):
+        for state in AlertState.objects.filter(rule=name, state="firing").exclude(
+            key__in=list(hits)
+        ):
             state.state = "ok"
             state.save()
             via = send(format_message(severity, "resolve", state.message))
             AlertEvent.objects.create(
-                ts=now, rule=name, severity=severity, kind="resolved", message=state.message, via=via
+                ts=now,
+                rule=name,
+                severity=severity,
+                kind="resolved",
+                message=state.message,
+                via=via,
             )  # fmt: skip
-    Heartbeat.objects.update_or_create(component="alert_manager", defaults={"last_seen": timezone.now()})
+    Heartbeat.objects.update_or_create(
+        component="alert_manager", defaults={"last_seen": timezone.now()}
+    )
 
 
 def run_with_lock() -> None:
@@ -75,4 +90,4 @@ def run_with_lock() -> None:
         try:
             run_once()
         finally:
-            cursor.execute("SELECT pg_advisory_unlock(7001)")
+            cursor.execute("SELECT pg_try_advisory_unlock(7001)")

@@ -39,7 +39,10 @@ def _check_ollama() -> None:
     tags = _get_json(getattr(settings, "OLLAMA_URL", "http://ollama:11434") + "/api/tags")
     installed = {m["name"] for m in tags.get("models", [])}
     installed |= {name.removesuffix(":latest") for name in installed}
-    wanted = [getattr(settings, "LLM_MODEL", "qwen3:8b"), getattr(settings, "EMBED_MODEL", "bge-m3")]
+    wanted = [
+        getattr(settings, "LLM_MODEL", "qwen3:8b"),
+        getattr(settings, "EMBED_MODEL", "bge-m3"),
+    ]
     missing = [m for m in wanted if m not in installed]
     if missing:
         raise RuntimeError("missing model: " + ", ".join(missing))
@@ -61,9 +64,15 @@ def live(request):
 
 
 def ready(request):
-    with futures.ThreadPoolExecutor(max_workers=2) as pool:  # network checks in threads, ORM on this thread
+    with futures.ThreadPoolExecutor(
+        max_workers=2
+    ) as pool:  # network checks in threads, ORM on this thread
         qdrant, ollama = pool.submit(_timed, _check_qdrant), pool.submit(_timed, _check_ollama)
-        checks = {"postgres": _timed(_check_postgres), "qdrant": qdrant.result(), "ollama": ollama.result()}
+        checks = {
+            "postgres": _timed(_check_postgres),
+            "qdrant": qdrant.result(),
+            "ollama": ollama.result(),
+        }
     healthy = all(c["ok"] for c in checks.values())
     info = {}
     if checks["postgres"]["ok"]:  # heartbeats live in PostgreSQL
@@ -71,4 +80,6 @@ def ready(request):
         for beat in Heartbeat.objects.all():
             info[f"{beat.component}_age_s"] = int((now - beat.last_seen).total_seconds())
     status = "ok" if healthy else "degraded"
-    return JsonResponse({"status": status, "checks": checks, "info": info}, status=200 if healthy else 503)
+    return JsonResponse(
+        {"status": status, "checks": checks, "info": info}, status=200 if healthy else 503
+    )

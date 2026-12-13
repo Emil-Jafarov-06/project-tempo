@@ -69,3 +69,45 @@ def test_delete_user_and_outage(client, auth, monkeypatch):
 
 def test_bad_ids_are_rejected(client, auth):
     assert client.get("/v1/users/not-a-uuid/memories", headers=auth).status_code == 422
+
+
+# ------------------------------------------------------------------ POST /v1/memories/derived
+
+DERIVED = {"user_id": USER, "facts": [{"text": "Completes most tasks before noon", "type": "habit"}]}
+
+
+def test_derived_facts_are_queued_as_derived(client, auth, monkeypatch):
+    queued = []
+
+    async def fake_enqueue(user_id, facts, source="user"):
+        queued.append((str(user_id), [f.text for f in facts], source))
+        return len(facts)
+
+    monkeypatch.setattr(main.settings, "mode", "live")
+    monkeypatch.setattr(main.jobs, "enqueue_facts", fake_enqueue)
+    r = client.post("/v1/memories/derived", json=DERIVED, headers=auth)
+    assert r.status_code == 202 and r.json() == {"queued": 1}
+    assert queued == [(USER, ["Completes most tasks before noon"], "derived")]
+
+
+def test_derived_facts_database_down(client, auth, monkeypatch):
+    async def nothing_saved(user_id, facts, source="user"):
+        return 0
+
+    monkeypatch.setattr(main.settings, "mode", "live")
+    monkeypatch.setattr(main.jobs, "enqueue_facts", nothing_saved)
+    assert client.post("/v1/memories/derived", json=DERIVED, headers=auth).status_code == 503
+
+
+def test_derived_facts_validation_and_token(client, auth):
+    assert client.post("/v1/memories/derived", json=DERIVED).status_code == 401
+    assert (
+        client.post("/v1/memories/derived", json={"user_id": USER, "facts": []}, headers=auth).status_code
+        == 422
+    )
+    bad = {"user_id": USER, "facts": [{"text": "x", "type": "mood"}]}
+    assert client.post("/v1/memories/derived", json=bad, headers=auth).status_code == 422
+
+
+def test_derived_facts_in_mock_mode_are_accepted_but_not_stored(client, auth):
+    assert client.post("/v1/memories/derived", json=DERIVED, headers=auth).json() == {"queued": 1}

@@ -22,10 +22,10 @@ log = logging.getLogger("monitoring.jobs")
 
 
 def tracked_job(name: str):
-    """Records job.run (duration, ok) for the "Background jobs" alert and reports failures to Sentry.
+    """Record job.run metrics for alerts and forward job exceptions to Sentry.
 
-    Django-Q2 catches job exceptions and marks the task failed, so Sentry would never see them otherwise.
-    Pass request_id=... when enqueuing from a request to keep the trace; scheduled jobs get a new ID.
+    Django-Q2 catches job exceptions and marks tasks failed, hiding them from Sentry.
+    Pass request_id=... when enqueuing from a request; scheduled jobs get a new ID.
     """
 
     def decorator(function):
@@ -69,10 +69,10 @@ def prune_monitoring():
 
 @tracked_job("memory_consistency_check")
 def memory_consistency_check():
-    """Nightly. Compares memories in PostgreSQL with points in Qdrant; the alert rule reads the result.
+    """Nightly. Compare PostgreSQL memory counts with Qdrant vector counts for alerts.
 
-    Skipped until the AI service's ai.memories table exists (Step 4). Agree which statuses have a vector:
-    set MEMORY_VECTORIZED_STATUSES (default "active").
+    Skipped until ai.memories exists (Step 4). Configure vectorized statuses via
+    MEMORY_VECTORIZED_STATUSES (default "active").
     """
     with connection.cursor() as cursor:
         cursor.execute("SELECT to_regclass('ai.memories')")

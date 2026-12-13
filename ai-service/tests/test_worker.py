@@ -19,7 +19,8 @@ def statuses(monkeypatch):
     seen = []
 
     async def execute(query, *args):
-        seen.append(args[1] if len(args) > 1 else "done")
+        if "ai.jobs" in query:  # job status changes only; monitoring rows are tested separately
+            seen.append(args[1] if len(args) > 1 else "done")
         return True
 
     monkeypatch.setattr(db, "execute", execute)
@@ -84,3 +85,61 @@ def test_consistency_check(monkeypatch):
     monkeypatch.setattr(memories, "count", three)
     assert run(worker.check_consistency(Vectors(3))) is True
     assert run(worker.check_consistency(Vectors(2))) is False
+
+
+# ------------------------------------------------------------------ monitoring rows
+
+
+@pytest.fixture
+def writes(monkeypatch):
+    seen = []
+
+    async def execute(query, *args):
+        seen.append((query, args))
+        return True
+
+    monkeypatch.setattr(db, "execute", execute)
+    return seen
+
+
+def test_memory_operation_is_recorded_with_its_source(writes):
+    async def ok(payload, job_id):
+        return "update"
+
+    derived = Job(id=2, kind=jobs.MEMORY_INGEST, payload={"text": "x", "source": "derived"}, attempts=1)
+    run(worker.handle(derived, {jobs.MEMORY_INGEST: ok}))
+    [(query, args)] = [w for w in writes if "ai.memory_ops" in w[0]]
+    assert args == ("update", "derived", 1)
+
+
+def test_failed_job_records_no_memory_operation(writes):
+    async def down(payload, job_id):
+        raise LLMError("down")
+
+    run(worker.handle(job(), {jobs.MEMORY_INGEST: down}))
+    assert not [w for w in writes if "ai.memory_ops" in w[0]]
+
+
+def test_heartbeat_is_written_on_start(writes, monkeypatch):
+    async def no_job():
+        return None
+
+    async def nothing(vectors):
+        return 0
+
+    async def consistent(vectors):
+        return True
+
+    monkeypatch.setattr(jobs, "claim", no_job)
+    monkeypatch.setattr(worker, "expire_memories", nothing)
+    monkeypatch.setattr(worker, "check_consistency", consistent)
+
+    async def one_loop():
+        stop = asyncio.Event()
+        task = asyncio.create_task(worker.run({}, None, stop))
+        await asyncio.sleep(0.05)
+        stop.set()
+        await task
+
+    run(one_loop())
+    assert any("ai.heartbeats" in query and args == ("ai-worker",) for query, args in writes)

@@ -1,4 +1,7 @@
-"""notify(): Telegram first, 3 attempts, then the fallback. Uses a local HTTP server, no internet."""
+"""Telegram alert delivery tests with a local HTTP server.
+
+Verifies primary send, 3 retry attempts, fallback behavior, and token redaction.
+"""
 
 import json
 import logging
@@ -16,7 +19,9 @@ def server():
 
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
-            received.append((self.path, json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
+            received.append(
+                (self.path, json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+            )
             self.send_response(status["code"])
             self.end_headers()
             self.wfile.write(b"{}")
@@ -50,7 +55,9 @@ def test_three_failures_use_the_fallback_and_never_log_the_token(server, caplog)
     with caplog.at_level(logging.DEBUG):
         result = telegram.notify("[ALERT] x", sleep=lambda s: None, fallback=fallback.append)
     assert result == "fallback" and len(received) == 3
-    assert fallback == ["[ALERT] Tempo monitoring could not deliver Telegram alerts after 3 attempts.\n[ALERT] x"]
+    assert fallback == [
+        "[ALERT] Tempo monitoring could not deliver Telegram alerts after 3 attempts.\n[ALERT] x"
+    ]
     assert "SECRET-TOKEN" not in caplog.text
 
 

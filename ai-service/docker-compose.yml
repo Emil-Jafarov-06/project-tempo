@@ -1,6 +1,6 @@
 # AI stack for local development: the AI service plus everything it needs.
-# Later this merges into one docker-compose.yml at the repo root shared with the backend
-# (one Postgres for everyone; the AI service only uses the `ai` schema).
+# The repo-root docker-compose.yml runs the whole product (frontend, backend, AI) with one shared Postgres;
+# use this one when working on the AI service alone.
 #
 #   docker compose up -d                 start everything
 #   docker compose up -d ollama qdrant postgres   only the dependencies (run the app with uvicorn)
@@ -28,6 +28,17 @@ services:
         condition: service_started
       ollama:
         condition: service_started
+
+  watchdog:
+    build: ../monitoring/watchdog
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      AI_URL: http://ai-service:8001
+      # BACKEND_URL: http://backend:8000   # uncomment when the backend exposes /health/*
+    # No depends_on on purpose: the Watchdog must keep running when everything else is down.
 
   ai-worker:
     build: .

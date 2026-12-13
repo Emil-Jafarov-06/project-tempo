@@ -14,10 +14,11 @@ import time
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 
-from app import db, jobs, memories, metrics
+from app import db, jobs, memories, metrics, sentry_setup
 from app.config import get_settings
 from app.jobs import Job
 from app.llm import LLMError, OllamaClient
+from app.logging_setup import configure_logging
 from app.memory_manager import MemoryManager, MemoryStoreError
 from app.vectors import QdrantStore, VectorStoreError
 
@@ -26,6 +27,7 @@ log = logging.getLogger("ai.worker")
 POLL_SECONDS = 2  # how long to wait when the queue is empty
 EXPIRE_EVERY_SECONDS = 300
 CONSISTENCY_EVERY_SECONDS = 3600
+HEARTBEAT_EVERY_SECONDS = 30
 RETRYABLE = (LLMError, VectorStoreError, MemoryStoreError)
 Handler = Callable[[dict, int], Awaitable[str]]
 
@@ -44,6 +46,8 @@ async def handle(job: Job, handlers: dict[str, Handler]) -> str:
         log.warning("job %s (%s) attempt %d failed: %s -> %s", job.id, job.kind, job.attempts, exc, status)
         return status
     await jobs.finish(job)
+    if job.kind == jobs.MEMORY_INGEST:
+        await metrics.record_memory_op(outcome, job.payload.get("source", "user"))
     log.info("job %s (%s) done: %s", job.id, job.kind, outcome)
     return "done"
 
@@ -55,6 +59,7 @@ async def expire_memories(vectors: QdrantStore) -> int:
             await vectors.set_status(memory_id, "expired")
         except VectorStoreError as exc:  # Postgres is the truth; Qdrant catches up on the next rebuild
             log.warning("could not mark memory expired in qdrant: %s", exc)
+    await metrics.record_memory_op("expire", "system", len(expired or []))
     return len(expired or [])
 
 
@@ -74,8 +79,11 @@ async def check_consistency(vectors: QdrantStore) -> bool:
 
 async def run(handlers: dict[str, Handler], vectors: QdrantStore, stop: asyncio.Event) -> None:
     """Main loop: take a job, process it, repeat. Sleeps briefly when there's nothing to do."""
-    next_expiry = next_check = 0.0
+    next_expiry = next_check = next_beat = 0.0
     while not stop.is_set():
+        if time.monotonic() >= next_beat:
+            await metrics.heartbeat("ai-worker")
+            next_beat = time.monotonic() + HEARTBEAT_EVERY_SECONDS
         if time.monotonic() >= next_check:
             await check_consistency(vectors)
             next_check = time.monotonic() + CONSISTENCY_EVERY_SECONDS
@@ -96,7 +104,8 @@ async def run(handlers: dict[str, Handler], vectors: QdrantStore, stop: asyncio.
 
 async def main() -> None:
     settings = get_settings()
-    logging.basicConfig(level=settings.log_level, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    configure_logging("ai-worker", settings.log_level)  # JSON lines, same format as the service
+    sentry_setup.init(settings.sentry_dsn, settings.environment, component="ai-worker")
     await db.connect(settings.database_url)
     llm = OllamaClient(
         base_url=settings.ollama_url,
@@ -104,6 +113,7 @@ async def main() -> None:
         embed_model=settings.embed_model,
         timeout_seconds=settings.llm_timeout_seconds,
         context_tokens=settings.llm_context_tokens,
+        max_output_tokens=settings.llm_max_output_tokens,
         recorder=metrics.record_llm_call,
     )
     vectors = QdrantStore(settings.qdrant_url, settings.qdrant_collection, settings.embed_dimensions)

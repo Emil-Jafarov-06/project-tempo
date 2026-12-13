@@ -9,9 +9,12 @@ Writes go to PostgreSQL first (source of truth), then Qdrant.
 
 Lifecycle (design doc 7.3): a new memory starts as "candidate" unless its importance is high.
 A candidate becomes "active" (used by the Planner) once it has been seen PROMOTE_AT times.
+Derived facts (from the backend's Analyzer, source "derived") are backed by weeks of data, so they start
+active and promote a matching candidate at once.
 """
 
 import logging
+import re
 from datetime import datetime
 from pathlib import Path
 from typing import Literal
@@ -28,8 +31,9 @@ log = logging.getLogger("ai.memory")
 
 PROMPT_VERSION = "memory-resolve-v1"
 SYSTEM_PROMPT = (Path(__file__).parent / "prompts" / "memory_resolve.md").read_text(encoding="utf-8")
-SIMILARITY = 0.80  # cosine similarity above which two memories are treated as "about the same thing"
+SIMILARITY = 0.70
 MAX_SIMILAR = 3
+TYPE_LABEL = re.compile(r"\s*\((?:constraint|preference|habit|goal)\)")
 PROMOTE_AT = 2  # evidence needed before a candidate memory is used by the Planner
 
 
@@ -71,7 +75,7 @@ class MemoryManager:
             await self._archive(target)
             await self._add(fact, user_id, vector, job_id)
         elif decision.action in ("update", "merge"):
-            await self._rewrite(target, decision.text or fact["text"], fact)
+            await self._rewrite(target, _clean(decision.text or fact["text"]), fact)
         else:
             await self._confirm(target, fact)
         return decision.action
@@ -103,7 +107,7 @@ class MemoryManager:
             text=fact["text"],
             type=fact["type"],
             importance=fact["importance"],
-            status="active" if fact["importance"] == "high" else "candidate",
+            status="active" if _confirmed(fact) else "candidate",
             source=fact.get("source", "user"),
             expires_at=_parse_expiry(fact.get("expires_at")),
         )
@@ -135,10 +139,20 @@ class MemoryManager:
         await self.vectors.set_status(target.id, "archived")
 
 
+def _confirmed(fact: dict) -> bool:
+    """Strong enough to use without waiting for more evidence."""
+    return fact["importance"] == "high" or fact.get("source") == "derived"
+
+
 def _promoted_status(target: Memory, fact: dict) -> str:
-    if target.status == "active" or fact["importance"] == "high":
+    if target.status == "active" or _confirmed(fact):
         return "active"
     return "active" if target.evidence_count + 1 >= PROMOTE_AT else "candidate"
+
+
+def _clean(text: str) -> str:
+    """The model sometimes copies the "(habit)" shown after each existing memory into the new sentence."""
+    return TYPE_LABEL.sub("", text).strip()
 
 
 def _parse_expiry(value: str | None) -> datetime | None:

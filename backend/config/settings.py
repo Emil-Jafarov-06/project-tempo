@@ -35,6 +35,7 @@ INSTALLED_APPS = [
     "corsheaders",
     "rest_framework",
     "drf_spectacular",
+    "django_q",
     # Local apps
     "apps.core",
     "apps.accounts",
@@ -156,6 +157,21 @@ init_sentry(
     os.environ.get("TEMPO_ENV", "dev"),
     component=os.environ.get("TEMPO_COMPONENT", "backend"),
 )
+
+QDRANT_URL = os.environ.get("QDRANT_URL", "http://qdrant:6333")
+ALERT_EMAIL = os.environ.get("ALERT_EMAIL", "")  # last-resort fallback when Telegram fails
+
+# Background jobs (heartbeat, Alert Manager). The queue lives in PostgreSQL, so there is no Redis to run.
+# Start the worker with: python manage.py qcluster   (the `backend-worker` service in docker-compose.yml)
+Q_CLUSTER = {
+    "name": "tempo",
+    "orm": "default",
+    "workers": 2,
+    "timeout": 60,
+    "retry": 120,
+    "queue_limit": 50,
+    "catch_up": False,  # after downtime, run each schedule once instead of replaying every missed minute
+}
 
 # Cookies. The CSRF cookie must stay readable by JS; the session cookie must not.
 SESSION_COOKIE_HTTPONLY = True

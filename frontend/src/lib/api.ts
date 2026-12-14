@@ -178,6 +178,15 @@ export async function loginUser(payload: LoginPayload): Promise<AuthMeResponse> 
   return getMe();
 }
 
+export async function loginDemo(reset = true): Promise<RegisterResponse> {
+  const data = await apiFetch<RegisterResponse>("/api/auth/demo/", {
+    method: "POST",
+    body: JSON.stringify({ reset }),
+  });
+  setStoredTokens(data.tokens);
+  return data;
+}
+
 export function getMe(): Promise<AuthMeResponse> {
   return apiFetch<AuthMeResponse>("/api/auth/me/", {}, { auth: true });
 }

@@ -1,22 +1,26 @@
 "use client";
 
+import { Presentation } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 
 import { useAuth } from "@/components/auth-provider";
+import { usePresentation } from "@/components/presentation-mode";
 import { TempoLogo } from "@/components/tempo-logo";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { extractErrorMessage } from "@/lib/api";
 
 export default function LoginPage() {
-  const { login, isAuthenticated, isLoading } = useAuth();
+  const { login, loginAsDemo, isAuthenticated, isLoading } = useAuth();
+  const { startPresentation } = usePresentation();
   const router = useRouter();
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [demoLoading, setDemoLoading] = useState(false);
 
   useEffect(() => {
     if (!isLoading && isAuthenticated) {
@@ -35,6 +39,19 @@ export default function LoginPage() {
       setError(extractErrorMessage(err, "Invalid email or password."));
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  async function handleDemoLaunch() {
+    setError(null);
+    setDemoLoading(true);
+    try {
+      await loginAsDemo(true);
+      startPresentation(0);
+    } catch (err) {
+      setError(extractErrorMessage(err, "Could not start demo mode."));
+    } finally {
+      setDemoLoading(false);
     }
   }
 
@@ -102,12 +119,27 @@ export default function LoginPage() {
 
           <button
             type="submit"
-            disabled={submitting}
+            disabled={submitting || demoLoading}
             className="animate-fade-up delay-225 w-full rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white transition-all duration-150 hover:bg-indigo-700 active:scale-[0.98] disabled:opacity-60"
           >
             {submitting ? "Signing in…" : "Sign in"}
           </button>
         </form>
+
+        <div className="animate-fade-up delay-300 mt-4 border-t border-slate-200 pt-4 dark:border-slate-800">
+          <button
+            type="button"
+            disabled={submitting || demoLoading}
+            onClick={handleDemoLaunch}
+            className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-indigo-200 bg-indigo-50 px-4 py-2.5 text-sm font-semibold text-indigo-700 transition-all duration-150 hover:bg-indigo-100 active:scale-[0.98] disabled:opacity-60 dark:border-indigo-900/60 dark:bg-indigo-950/50 dark:text-indigo-300 dark:hover:bg-indigo-950"
+          >
+            <Presentation className="h-4 w-4" />
+            {demoLoading ? "Preparing demo…" : "Launch Presentation Demo"}
+          </button>
+          <p className="mt-1.5 text-center text-[11px] text-slate-500 dark:text-slate-400">
+            Signs into a pre-seeded student account with guided presenter slides.
+          </p>
+        </div>
 
         <p className="mt-6 text-center text-sm text-slate-600 dark:text-slate-400">
           Don&apos;t have an account?{" "}

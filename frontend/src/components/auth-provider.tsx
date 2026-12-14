@@ -6,6 +6,7 @@ import {
   clearStoredTokens,
   getMe,
   getStoredTokens,
+  loginDemo,
   loginUser,
   registerUser,
 } from "@/lib/api";
@@ -17,6 +18,7 @@ interface AuthContextValue {
   isLoading: boolean;
   isAuthenticated: boolean;
   login: (payload: LoginPayload) => Promise<void>;
+  loginAsDemo: (reset?: boolean) => Promise<void>;
   register: (payload: RegisterPayload) => Promise<void>;
   logout: () => void;
   setUserState: (user: User) => void;
@@ -62,6 +64,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setProfile(me.profile);
   }, []);
 
+  const loginAsDemo = useCallback(async (reset = true) => {
+    const res = await loginDemo(reset);
+    setUser(res.user);
+    setProfile(res.profile);
+  }, []);
+
   const register = useCallback(async (payload: RegisterPayload) => {
     const res = await registerUser(payload);
     setUser(res.user);
@@ -82,6 +90,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         isLoading,
         isAuthenticated: Boolean(user),
         login,
+        loginAsDemo,
         register,
         logout,
         setUserState: setUser,

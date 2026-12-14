@@ -8,7 +8,34 @@ from apps.accounts.models import UserProfile
 User = get_user_model()
 
 SUPPORTED_UI_LANGUAGES = {"en", "az", "ru", "tr"}
-SUPPORTED_THEMES = {"light", "dark"}
+SUPPORTED_PALETTES = (
+    "indigo",
+    "emerald",
+    "ocean",
+    "rose",
+    "amber",
+    "aero",
+    "aqua",
+    "aurora",
+    "eco",
+    "metro",
+    "y2k",
+    "ps2",
+    "skeuo",
+    "retro95",
+    "neubrutal",
+    "synthwave",
+    "terminal",
+    "neumorph",
+    "swiss",
+    "matcha",
+    "liquidglass",
+)
+SUPPORTED_THEMES = {
+    "light",
+    "dark",
+    *{f"{p}:{m}" for p in SUPPORTED_PALETTES for m in ("light", "dark")},
+}
 MAX_AVATAR_BYTES = 2 * 1024 * 1024  # 2 MB
 
 

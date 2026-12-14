@@ -1,11 +1,20 @@
 "use client";
 
-import { Calendar, LayoutDashboard, LogOut, Settings, Sparkles } from "lucide-react";
+import {
+  BarChart3,
+  Calendar,
+  LayoutDashboard,
+  LogOut,
+  MessageSquare,
+  Settings,
+} from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, type ReactNode } from "react";
 
 import { useAuth } from "@/components/auth-provider";
+import { NotificationsBell } from "@/components/notifications-bell";
+import { TempoLogo } from "@/components/tempo-logo";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { getUiStrings } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -41,6 +50,9 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   const navItems = [
     { href: "/", label: t.nav.dashboard, icon: LayoutDashboard },
+    { href: "/calendar", label: t.nav.calendar, icon: Calendar },
+    { href: "/chat", label: t.nav.chat, icon: MessageSquare },
+    { href: "/insights", label: t.nav.insights, icon: BarChart3 },
     { href: "/settings", label: t.nav.preferences, icon: Settings },
   ];
 
@@ -53,9 +65,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               href="/"
               className="group flex items-center gap-2 font-bold text-slate-900 transition-colors dark:text-white"
             >
-              <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-indigo-600 text-white transition-transform duration-200 group-hover:scale-105">
-                <Sparkles className="h-4 w-4" />
-              </span>
+              <TempoLogo className="h-7 w-7 transition-transform duration-200 group-hover:scale-105" />
               Tempo
             </Link>
             <nav className="flex items-center gap-1">
@@ -78,14 +88,11 @@ export function AppShell({ children }: { children: ReactNode }) {
                   </Link>
                 );
               })}
-              <span className="hidden cursor-not-allowed items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium text-slate-400 dark:text-slate-500 md:inline-flex">
-                <Calendar className="h-4 w-4" />
-                {t.nav.calendar}
-              </span>
             </nav>
           </div>
 
           <div className="flex items-center gap-2.5">
+            <NotificationsBell />
             <Link
               href="/profile"
               className={cn(

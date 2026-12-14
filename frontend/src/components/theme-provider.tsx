@@ -2,28 +2,38 @@
 
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 
-import { getThemeOption, isValidThemeId, type ThemeId } from "@/lib/themes";
+import {
+  formatThemeId,
+  parseThemeValue,
+  type PaletteId,
+  type ThemeId,
+  type ThemeMode,
+} from "@/lib/themes";
 
 interface ThemeContextValue {
+  palette: PaletteId;
+  mode: ThemeMode;
   theme: ThemeId;
+  setPalette: (palette: PaletteId) => void;
+  setMode: (mode: ThemeMode) => void;
   toggleTheme: () => void;
-  setTheme: (theme: ThemeId) => void;
+  setTheme: (theme: string) => void;
 }
 
 const STORAGE_KEY = "tempo_theme";
 const ThemeContext = createContext<ThemeContextValue | null>(null);
 
-function applyThemeClass(theme: ThemeId, animate = false) {
+function applyThemeToDom(palette: PaletteId, mode: ThemeMode, animate = false) {
   const root = document.documentElement;
-  const option = getThemeOption(theme);
   if (animate) {
     root.classList.add("theme-transitioning");
     window.setTimeout(() => {
       root.classList.remove("theme-transitioning");
     }, 280);
   }
-  root.dataset.theme = option.id;
-  if (option.isDark) {
+  root.dataset.palette = palette;
+  root.dataset.theme = formatThemeId(palette, mode);
+  if (mode === "dark") {
     root.classList.add("dark");
   } else {
     root.classList.remove("dark");
@@ -31,37 +41,59 @@ function applyThemeClass(theme: ThemeId, animate = false) {
 }
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [theme, setThemeState] = useState<ThemeId>("light");
+  const [palette, setPaletteState] = useState<PaletteId>("indigo");
+  const [mode, setModeState] = useState<ThemeMode>("light");
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
     const stored = window.localStorage.getItem(STORAGE_KEY);
-    const initial: ThemeId = isValidThemeId(stored)
-      ? stored
-      : window.matchMedia("(prefers-color-scheme: dark)").matches
-        ? "dark"
-        : "light";
-    setThemeState(initial);
-    applyThemeClass(initial, false);
+    const systemMode: ThemeMode = window.matchMedia("(prefers-color-scheme: dark)").matches
+      ? "dark"
+      : "light";
+    const parsed = parseThemeValue(stored, systemMode);
+    setPaletteState(parsed.palette);
+    setModeState(parsed.mode);
+    applyThemeToDom(parsed.palette, parsed.mode, false);
     setMounted(true);
   }, []);
 
   useEffect(() => {
     if (!mounted) return;
-    window.localStorage.setItem(STORAGE_KEY, theme);
-    applyThemeClass(theme, true);
-  }, [theme, mounted]);
+    const encoded = formatThemeId(palette, mode);
+    window.localStorage.setItem(STORAGE_KEY, encoded);
+    applyThemeToDom(palette, mode, true);
+  }, [palette, mode, mounted]);
 
-  const setTheme = useCallback((next: ThemeId) => {
-    setThemeState(next);
+  const setPalette = useCallback((next: PaletteId) => {
+    setPaletteState(next);
+  }, []);
+
+  const setMode = useCallback((next: ThemeMode) => {
+    setModeState(next);
   }, []);
 
   const toggleTheme = useCallback(() => {
-    setThemeState((prev) => (getThemeOption(prev).isDark ? "light" : "dark"));
+    setModeState((prev) => (prev === "dark" ? "light" : "dark"));
+  }, []);
+
+  const setTheme = useCallback((raw: string) => {
+    const parsed = parseThemeValue(raw);
+    setPaletteState(parsed.palette);
+    setModeState(parsed.mode);
   }, []);
 
   return (
-    <ThemeContext.Provider value={{ theme, toggleTheme, setTheme }}>
+    <ThemeContext.Provider
+      value={{
+        palette,
+        mode,
+        theme: formatThemeId(palette, mode),
+        setPalette,
+        setMode,
+        toggleTheme,
+        setTheme,
+      }}
+    >
       {children}
     </ThemeContext.Provider>
   );

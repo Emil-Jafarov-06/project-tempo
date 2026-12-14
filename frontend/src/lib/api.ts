@@ -1,14 +1,32 @@
 import type {
   AccountUpdatePayload,
+  ActionLogItem,
   AuthMeResponse,
   AuthTokens,
+  CalendarEvent,
+  CalendarEventCreatePayload,
+  CalendarEventUpdatePayload,
   ChangePasswordPayload,
+  ChatMessageItem,
+  Conversation,
   HealthResponse,
+  InsightsResponse,
   LoginPayload,
+  LogOutcomePayload,
+  MemoriesResponse,
+  NotificationItem,
+  NotificationsResponse,
+  PlanOperation,
+  PlanProposal,
   Profile,
   ProfileUpdatePayload,
   RegisterPayload,
   RegisterResponse,
+  ResolvePlanResponse,
+  SendMessageResponse,
+  Task,
+  TaskCreatePayload,
+  TaskUpdatePayload,
   User,
 } from "@/types/tempo";
 
@@ -220,6 +238,221 @@ export function removeAvatar(): Promise<User> {
     {
       method: "DELETE",
     },
+    { auth: true }
+  );
+}
+
+// ------------------------------------------------------------------ Tasks
+
+export function listTasks(status?: string): Promise<Task[]> {
+  const query = status ? `?status=${encodeURIComponent(status)}` : "";
+  return apiFetch<Task[]>(`/api/tasks/${query}`, {}, { auth: true });
+}
+
+export function createTask(payload: TaskCreatePayload): Promise<Task> {
+  return apiFetch<Task>(
+    "/api/tasks/",
+    { method: "POST", body: JSON.stringify(payload) },
+    { auth: true }
+  );
+}
+
+export function updateTask(id: string, payload: TaskUpdatePayload): Promise<Task> {
+  return apiFetch<Task>(
+    `/api/tasks/${id}/`,
+    { method: "PATCH", body: JSON.stringify(payload) },
+    { auth: true }
+  );
+}
+
+export function deleteTask(id: string): Promise<void> {
+  return apiFetch<void>(`/api/tasks/${id}/`, { method: "DELETE" }, { auth: true });
+}
+
+// ------------------------------------------------------------------ Calendar Events
+
+export function listCalendarEvents(weekStart: string): Promise<CalendarEvent[]> {
+  return apiFetch<CalendarEvent[]>(
+    `/api/calendar/events/?week_start=${encodeURIComponent(weekStart)}`,
+    {},
+    { auth: true }
+  );
+}
+
+export function createCalendarEvent(payload: CalendarEventCreatePayload): Promise<CalendarEvent> {
+  return apiFetch<CalendarEvent>(
+    "/api/calendar/events/",
+    { method: "POST", body: JSON.stringify(payload) },
+    { auth: true }
+  );
+}
+
+export function updateCalendarEvent(
+  id: string,
+  payload: CalendarEventUpdatePayload
+): Promise<CalendarEvent> {
+  return apiFetch<CalendarEvent>(
+    `/api/calendar/events/${id}/`,
+    { method: "PATCH", body: JSON.stringify(payload) },
+    { auth: true }
+  );
+}
+
+export function deleteCalendarEvent(id: string): Promise<void> {
+  return apiFetch<void>(`/api/calendar/events/${id}/`, { method: "DELETE" }, { auth: true });
+}
+
+// ------------------------------------------------------------------ Chat & Conversations
+
+export function listConversations(): Promise<Conversation[]> {
+  return apiFetch<Conversation[]>("/api/chat/conversations/", {}, { auth: true });
+}
+
+export function createConversation(title?: string): Promise<Conversation> {
+  return apiFetch<Conversation>(
+    "/api/chat/conversations/",
+    { method: "POST", body: JSON.stringify(title ? { title } : {}) },
+    { auth: true }
+  );
+}
+
+export function renameConversation(id: string, title: string): Promise<Conversation> {
+  return apiFetch<Conversation>(
+    `/api/chat/conversations/${id}/`,
+    { method: "PATCH", body: JSON.stringify({ title }) },
+    { auth: true }
+  );
+}
+
+export function deleteConversation(id: string): Promise<void> {
+  return apiFetch<void>(`/api/chat/conversations/${id}/`, { method: "DELETE" }, { auth: true });
+}
+
+export function listChatMessages(conversationId?: string | null): Promise<ChatMessageItem[]> {
+  const query = conversationId
+    ? `?conversation_id=${encodeURIComponent(conversationId)}`
+    : "";
+  return apiFetch<ChatMessageItem[]>(`/api/chat/messages/${query}`, {}, { auth: true });
+}
+
+export function sendChatMessage(
+  message: string,
+  weekStart?: string,
+  conversationId?: string | null
+): Promise<SendMessageResponse> {
+  return apiFetch<SendMessageResponse>(
+    "/api/chat/messages/",
+    {
+      method: "POST",
+      body: JSON.stringify({
+        message,
+        week_start: weekStart ?? null,
+        conversation_id: conversationId ?? null,
+      }),
+    },
+    { auth: true }
+  );
+}
+
+export function clearChatMessages(conversationId?: string | null): Promise<void> {
+  const query = conversationId
+    ? `?conversation_id=${encodeURIComponent(conversationId)}`
+    : "";
+  return apiFetch<void>(`/api/chat/messages/${query}`, { method: "DELETE" }, { auth: true });
+}
+
+// ------------------------------------------------------------------ Memories
+
+export function listMemories(): Promise<MemoriesResponse> {
+  return apiFetch<MemoriesResponse>("/api/memories/", {}, { auth: true });
+}
+
+export function deleteMemory(memoryId: string): Promise<void> {
+  return apiFetch<void>(
+    `/api/memories/${encodeURIComponent(memoryId)}/`,
+    { method: "DELETE" },
+    { auth: true }
+  );
+}
+
+// ------------------------------------------------------------------ Plan Review
+
+export function listPlanProposals(status?: string): Promise<PlanProposal[]> {
+  const query = status ? `?status=${encodeURIComponent(status)}` : "";
+  return apiFetch<PlanProposal[]>(`/api/plans/${query}`, {}, { auth: true });
+}
+
+export function resolvePlanProposal(
+  planId: string,
+  action: "approve" | "decline",
+  operations?: PlanOperation[]
+): Promise<ResolvePlanResponse> {
+  return apiFetch<ResolvePlanResponse>(
+    `/api/plans/${encodeURIComponent(planId)}/resolve/`,
+    {
+      method: "POST",
+      body: JSON.stringify(
+        operations !== undefined ? { action, operations } : { action }
+      ),
+    },
+    { auth: true }
+  );
+}
+
+// ------------------------------------------------------------------ Action History & Undo
+
+export function listActionHistory(): Promise<ActionLogItem[]> {
+  return apiFetch<ActionLogItem[]>("/api/history/", {}, { auth: true });
+}
+
+export function revertAction(actionId: string): Promise<ActionLogItem> {
+  return apiFetch<ActionLogItem>(
+    `/api/history/${encodeURIComponent(actionId)}/revert/`,
+    { method: "POST" },
+    { auth: true }
+  );
+}
+
+// ------------------------------------------------------------------ Notifications / Reminders
+
+export function listNotifications(): Promise<NotificationsResponse> {
+  return apiFetch<NotificationsResponse>("/api/notifications/", {}, { auth: true });
+}
+
+export function markNotificationRead(notificationId: string): Promise<NotificationItem> {
+  return apiFetch<NotificationItem>(
+    `/api/notifications/${encodeURIComponent(notificationId)}/read/`,
+    { method: "POST" },
+    { auth: true }
+  );
+}
+
+export function markAllNotificationsRead(): Promise<NotificationsResponse> {
+  return apiFetch<NotificationsResponse>(
+    "/api/notifications/read-all/",
+    { method: "POST" },
+    { auth: true }
+  );
+}
+
+// ------------------------------------------------------------------ Insights & Outcomes
+
+export function getInsights(): Promise<InsightsResponse> {
+  return apiFetch<InsightsResponse>("/api/insights/", {}, { auth: true });
+}
+
+export function logTaskOutcome(payload: LogOutcomePayload): Promise<{ id: string }> {
+  return apiFetch<{ id: string }>(
+    "/api/insights/outcomes/",
+    { method: "POST", body: JSON.stringify(payload) },
+    { auth: true }
+  );
+}
+
+export function deleteTaskOutcome(outcomeId: string): Promise<void> {
+  return apiFetch<void>(
+    `/api/insights/outcomes/${encodeURIComponent(outcomeId)}/`,
+    { method: "DELETE" },
     { auth: true }
   );
 }

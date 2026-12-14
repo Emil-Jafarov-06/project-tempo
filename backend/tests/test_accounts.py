@@ -113,13 +113,13 @@ def test_account_settings_password_and_avatar(tmp_path, settings):
     # Update website UI language & theme (should NOT change AI profile.language)
     patch_acc = client.patch(
         "/api/account/",
-        {"name": "Ali M", "ui_language": "az", "theme": "dark"},
+        {"name": "Ali M", "ui_language": "az", "theme": "emerald:dark"},
         format="json",
     )
     assert patch_acc.status_code == 200
     assert patch_acc.json()["name"] == "Ali M"
     assert patch_acc.json()["ui_language"] == "az"
-    assert patch_acc.json()["theme"] == "dark"
+    assert patch_acc.json()["theme"] == "emerald:dark"
     assert client.get("/api/profile/").json()["language"] == "en"
 
     # Change password: wrong current password rejected

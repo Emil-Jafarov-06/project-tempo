@@ -14,8 +14,21 @@ const THEME_INIT_SCRIPT = `
 (function() {
   try {
     var stored = localStorage.getItem('tempo_theme');
-    var dark = stored === 'dark' || (!stored && window.matchMedia('(prefers-color-scheme: dark)').matches);
-    if (dark) document.documentElement.classList.add('dark');
+    var palette = 'indigo';
+    var isDark = false;
+    if (stored) {
+      if (stored === 'dark' || stored === 'light') {
+        isDark = stored === 'dark';
+      } else {
+        var parts = stored.split(':');
+        if (parts[0]) palette = parts[0];
+        isDark = parts[1] === 'dark';
+      }
+    } else {
+      isDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+    }
+    document.documentElement.dataset.palette = palette;
+    if (isDark) document.documentElement.classList.add('dark');
   } catch (e) {}
 })();
 `;

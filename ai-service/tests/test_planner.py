@@ -93,25 +93,39 @@ def test_fixed_event_is_refused_with_a_clear_message(req, ctx):
     assert errors == ["E2 'Algorithms lecture' is [FIXED] and cannot be changed."]
 
 
-def test_no_room_explains_the_free_time(req, ctx):
+GYM_THU_MORNING = {
+    "op": "schedule",
+    "task": "T2",
+    "minutes": 60,
+    "day": "2026-11-26",
+    "part": "morning",
+    "keep_day": True,
+    "keep_part": True,
+}
+
+
+def test_named_morning_may_start_before_work_hours(req, ctx):
+    # work hours start 09:00 and 09:00-09:50 is too short; the user said "morning", so 07:00 is allowed
     req = req.model_copy(update={"message": "Gym on Thursday morning"})
-    _, errors = to_plan(
-        llm_plan(
-            {
-                "op": "schedule",
-                "task": "T2",
-                "minutes": 60,
-                "day": "2026-11-26",
-                "part": "morning",
-                "keep_day": True,
-                "keep_part": True,
-            }
-        ),
-        ctx,
-        req,
+    plan, errors = to_plan(llm_plan(GYM_THU_MORNING), ctx, req)
+    assert errors == [] and plan.operations[0].start.isoformat() == "2026-11-26T07:00:00+04:00"
+
+
+def test_no_room_explains_the_free_time(base_request):
+    base_request["message"] = "Gym on Thursday morning"
+    base_request["calendar"]["events"].append(
+        {
+            "id": "88888888-8888-4888-8888-888888888888",
+            "title": "Hospital",
+            "is_fixed": True,
+            "start": "2026-11-26T07:00:00+04:00",
+            "end": "2026-11-26T09:30:00+04:00",
+        }
     )
+    req = MessageRequest.model_validate(base_request)
+    _, errors = to_plan(llm_plan(GYM_THU_MORNING), build_context(req), req)
     assert errors == [
-        "No free 60 min for 'Gym' on Thu 26 Nov in the morning. Free time that day: 09:00-09:50, 11:40-22:00."
+        "No free 60 min for 'Gym' on Thu 26 Nov in the morning. Free time that day: 11:40-23:00."
     ]
 
 
@@ -154,7 +168,9 @@ def test_propose_sends_system_prompt_context_and_request(ctx):
     asyncio.run(propose(llm, ctx, "Move my reading"))
     [messages] = llm.calls
     assert messages[0] == {"role": "system", "content": SYSTEM_PROMPT}
-    assert messages[1]["content"].endswith("User request: Move my reading")
+    assert messages[1]["content"].endswith(
+        'User request: Move my reading\nWrite "reason" and "reply" in English.'
+    )
 
 
 def test_repair_sends_previous_plan_and_errors(ctx):
@@ -218,18 +234,19 @@ def test_users_part_of_day_is_kept_but_day_is_relaxed(base_request):
     assert start.hour >= 17 and start.date().isoformat() != "2026-11-27"  # an evening, another day
 
 
-def test_nothing_is_relaxed_when_the_user_asked_for_both(req, ctx):
-    req = req.model_copy(update={"message": "Gym on Thursday morning"})
-    op = {
-        "op": "schedule",
-        "task": "T2",
-        "minutes": 60,
-        "day": "2026-11-26",
-        "part": "morning",
-        "keep_day": True,
-        "keep_part": True,
-    }
-    _, errors = to_plan(llm_plan(op), ctx, req)
+def test_nothing_is_relaxed_when_the_user_asked_for_both(base_request):
+    base_request["message"] = "Gym on Thursday morning"
+    base_request["calendar"]["events"].append(
+        {
+            "id": "88888888-8888-4888-8888-888888888888",
+            "title": "Hospital",
+            "is_fixed": True,
+            "start": "2026-11-26T07:00:00+04:00",
+            "end": "2026-11-26T09:30:00+04:00",
+        }
+    )
+    req = MessageRequest.model_validate(base_request)
+    _, errors = to_plan(llm_plan(GYM_THU_MORNING), build_context(req), req)
     assert errors[0].startswith("No free 60 min for 'Gym' on Thu 26 Nov in the morning.")
 
 

@@ -21,7 +21,7 @@ from app.schemas import DetectedEvent, Intent
 
 # The examples in prompts/router.md use the year 2030 on purpose: if the model copies an example date,
 # _event() drops it as a future date instead of storing a wrong one.
-PROMPT_VERSION = "router-v3"
+PROMPT_VERSION = "router-v4"
 SYSTEM_PROMPT = (Path(__file__).parent / "prompts" / "router.md").read_text(encoding="utf-8")
 
 
@@ -79,7 +79,25 @@ async def route(llm: OllamaClient, ctx: RouterContext, message: str) -> RouterOu
     return await llm.chat_json("router", messages, RouterOutput, temperature=0.1)
 
 
-def to_result(output: RouterOutput, ctx: RouterContext) -> RouteResult:
+# "2 saat", "30 min", "an hour", "полчаса": an amount of time. With a wish ("I'd like", "istəyirəm") and
+# nothing that already happened, the user is asking for that time in the calendar.
+DURATION = re.compile(
+    r"\b(\d+([.,]\d+)?|bir|iki|üç|yarım|an|one|two|three|half an?|один|одну|два|две|три)\s*-?\s*"
+    r"(saat|dəq|deq|min|minutes?|hours?|hrs?|час|мин)|полчаса",
+    re.IGNORECASE,
+)
+WISH = re.compile(
+    r"xoşla(y|yı)ram|sevirəm|istəyirəm|istərdim|\bi(?:'d| would)? (like|love|want)\b|\bi'd love\b"
+    r"|хочу|хотел|люблю|нравится",
+    re.IGNORECASE,
+)
+
+
+def wants_time(message: str) -> bool:
+    return bool(DURATION.search(message) and WISH.search(message))
+
+
+def to_result(output: RouterOutput, ctx: RouterContext, message: str = "") -> RouteResult:
     """Convert the model's answer into contract types. Bad items are dropped, not fatal."""
     intents = list(dict.fromkeys(output.intents)) or ["chitchat"]  # unique, keep order, never empty
     events = [e for e in (_event(raw, ctx) for raw in output.events) if e is not None]
@@ -87,6 +105,10 @@ def to_result(output: RouterOutput, ctx: RouterContext) -> RouteResult:
     # Something that happened is a reflection, even if the model forgot to say so.
     if events and "reflection" not in intents:
         intents.append("reflection")
+    # Live: "Axşamlar futbola baxmağı xoşlayıram, 2 saatlıq" came back as chitchat with the reply "I'll set
+    # aside 2 hours", and nothing was planned. Wanting an amount of time for something is a request.
+    if not events and "schedule_change" not in intents and wants_time(message):
+        intents = [i for i in intents if i != "chitchat"] + ["schedule_change"]
     # When a plan follows, the Planner writes the reply.
     reply = None if "schedule_change" in intents else (output.reply or "Got it.")
     return RouteResult(intents, events, facts, reply)

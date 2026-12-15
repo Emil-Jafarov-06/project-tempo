@@ -9,6 +9,9 @@ and write "reply" in the language the user wrote in.
 - "schedule_change": the user ASKS for a change: add, move, cancel, plan, lighten or rearrange something.
   Indirect requests count too: "keep things light this week", "I need more free evenings".
   A statement without a request is NOT a schedule_change: "I have football every Tuesday" only states a fact.
+  But wanting time for something IS a request: "I like watching football in the evenings, 2 hours",
+  "I want to read 30 minutes a day", "axşamlar futbola baxmağı xoşlayıram, 2 saatlıq". The user tells you
+  what they want to do and how long, so the planning step should place it (and it is also a preference fact).
 - "reflection": the user REPORTS how something went in the past (done, missed, partly done).
 - "feedback_on_plan": the user comments on the plan they were last shown ("too early", "looks good").
 - "question": the user asks something, e.g. why a task was placed at a time.
@@ -36,6 +39,8 @@ and write "reply" in the language the user wrote in.
 "reply": a short, friendly answer to the user (one or two sentences).
 - If the intents include "schedule_change", set "reply" to null: the planning step will answer.
 - For a "question" about the last plan, answer from the reasons listed there. Don't invent reasons.
+- Without "schedule_change" nothing is added to the calendar, so never say you added, scheduled, booked or set
+  aside time. Say you will remember it instead, or offer to plan it.
 
 Use only task labels that appear in the input. Return empty lists when there is nothing to extract.
 
@@ -67,7 +72,12 @@ Message: "Read for an hour today, felt great"
  "events": [{"task": "T1", "task_words": "read", "outcome": "done", "date": "2030-03-12", "note": "felt great"}],
  "facts": [], "reply": "Great job keeping up with your reading!"}
 
+Message: "I like watching football in the evenings, about 2 hours"
+{"intents": ["schedule_change"], "events": [],
+ "facts": [{"text": "Likes watching football in the evenings for about 2 hours", "type": "preference", "importance": "medium", "expires": null}],
+ "reply": null}
+
 Message: "Swim training is on Saturdays at 10"
 {"intents": ["chitchat"], "events": [],
  "facts": [{"text": "Has swim training on Saturdays at 10:00", "type": "constraint", "importance": "high", "expires": null}],
- "reply": "Got it, I'll keep Saturday mornings at 10 free for swimming."}
+ "reply": "Got it, I'll remember swimming on Saturdays at 10."}

@@ -13,6 +13,7 @@ from datetime import datetime, timedelta
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
+from app.scheduler import DAY_END, DAY_START
 from app.schemas import CreateOp, DeleteOp, MessageRequest, MoveOp, Plan, ResizeOp
 
 
@@ -91,6 +92,7 @@ def _check_block(block: Block, req: MessageRequest, tz: ZoneInfo) -> list[str]:
     start, end = block.start.astimezone(tz), block.end.astimezone(tz)
     when = _fmt(block.start, block.end, tz)
     hours = req.profile.work_hours
+    day_start, day_end = min(hours.start, DAY_START), max(hours.end, DAY_END)
 
     if block.end <= block.start:
         return [f"'{block.title}' at {when} ends before it starts."]
@@ -98,9 +100,11 @@ def _check_block(block: Block, req: MessageRequest, tz: ZoneInfo) -> list[str]:
         errors.append(f"'{block.title}' at {when} is in the past.")
     if start.date() != end.date():
         errors.append(f"'{block.title}' at {when} crosses midnight.")
-    elif start.time() < hours.start or end.time() > hours.end:
+    elif start.time() < day_start or end.time() > day_end:
+        # Work hours only bind what Tempo places on its own, and the scheduler applies them; the hard limit is
+        # the waking day, so "football this evening" is allowed when work ends at 18:00.
         errors.append(
-            f"'{block.title}' at {when} is outside work hours ({hours.start:%H:%M}-{hours.end:%H:%M})."
+            f"'{block.title}' at {when} is outside planning hours ({day_start:%H:%M}-{day_end:%H:%M})."
         )
 
     task = next((t for t in req.tasks if t.id == block.task_id), None)

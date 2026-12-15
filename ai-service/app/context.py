@@ -15,6 +15,7 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from app.memories import Memory
+from app.scheduler import DAY_END, DAY_START
 from app.schemas import MessageRequest, Task
 
 MAX_TASKS = 20  # keeps the prompt within the context budget; most urgent tasks first
@@ -39,9 +40,11 @@ def build_context(req: MessageRequest, memories: list[Memory] | None = None) -> 
     task_labels = {task_id: label for label, task_id in ctx.task_ids.items()}
 
     hours = req.profile.work_hours
+    day_start, day_end = min(hours.start, DAY_START), max(hours.end, DAY_END)
     lines = [
         f"Now: {now:%a %d %b %Y %H:%M} ({req.profile.timezone}). All times are local.",
-        f"Work hours: {hours.start:%H:%M}-{hours.end:%H:%M}. "
+        f"Work hours: {hours.start:%H:%M}-{hours.end:%H:%M} (where tasks go unless the user says otherwise). "
+        f"Personal plans and times the user names may use {day_start:%H:%M}-{day_end:%H:%M}. "
         f"Leave at least {req.profile.break_minutes} min between blocks.",
     ]
     if req.profile.goals:
@@ -106,7 +109,7 @@ def _describe_task(task: Task, req: MessageRequest, tz: ZoneInfo) -> str:
 
 
 def _free_time_lines(req: MessageRequest, tz: ZoneInfo) -> list[str]:
-    """Free intervals per day, from now until the end of the calendar week, inside work hours."""
+    """Free intervals per day, from now until the end of the calendar week, over the waking day."""
     now = req.now.astimezone(tz)
     gap = timedelta(minutes=req.profile.break_minutes)
     busy = sorted((e.start.astimezone(tz) - gap, e.end.astimezone(tz) + gap) for e in req.calendar.events)
@@ -126,8 +129,8 @@ def _free_time_lines(req: MessageRequest, tz: ZoneInfo) -> list[str]:
 
 def _free_slots(day: date, now: datetime, busy, req: MessageRequest, tz: ZoneInfo):
     hours = req.profile.work_hours
-    start = max(datetime.combine(day, hours.start, tz), now)
-    end = datetime.combine(day, hours.end, tz)
+    start = max(datetime.combine(day, min(hours.start, DAY_START), tz), now)
+    end = datetime.combine(day, max(hours.end, DAY_END), tz)
     slots = []
     for busy_start, busy_end in busy:
         if busy_end <= start or busy_start >= end:

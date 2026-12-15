@@ -13,12 +13,13 @@ from typing import Literal
 
 from pydantic import BaseModel
 
+from app import lang
 from app.context import PlannerContext, planned_minutes
 from app.llm import OllamaClient
 from app.scheduler import Part, Slot, SlotFinder
 from app.schemas import CreateOp, DeleteOp, MessageRequest, MoveOp, Operation, Plan
 
-PROMPT_VERSION = "planner-v7"
+PROMPT_VERSION = "planner-v10"
 SYSTEM_PROMPT = (Path(__file__).parent / "prompts" / "planner.md").read_text(encoding="utf-8")
 DEFAULT_MINUTES = 60
 
@@ -43,12 +44,53 @@ WEEKDAY_WORDS = [
         r"\bsun(day)?\b|bazar(?! ertəsi)|воскресень",
     )
 ]
+# Month name stems (English, Azerbaijani, Russian) for dates like "15 dekabr", "dekabrın 15-i", "15 декабря".
+MONTHS = [
+    ("jan", "yanvar", "январ"),
+    ("feb", "fevral", "феврал"),
+    ("mar", "mart", "март"),
+    ("apr", "aprel", "апрел"),
+    ("may", "may", "ма[яй]"),
+    ("jun", "iyun", "июн"),
+    ("jul", "iyul", "июл"),
+    ("aug", "avqust", "август"),
+    ("sep", "sentyabr", "сентябр"),
+    ("oct", "oktyabr", "октябр"),
+    ("nov", "noyabr", "ноябр"),
+    ("dec", "dekabr", "декабр"),
+]
+MONTH_WORD = "|".join(f"(?P<m{i}>{'|'.join(stems)})" for i, stems in enumerate(MONTHS, 1))
+DATES = [
+    re.compile(
+        rf"\b(?P<d>\d{{1,2}})(-?(i|ı|u|ü|ci|cı|cu|cü|th|st|nd|rd))?\s*(?:{MONTH_WORD})", re.IGNORECASE
+    ),
+    re.compile(rf"(?:{MONTH_WORD})[a-zəıüöğçşа-я]*\s+(?P<d>\d{{1,2}})\b", re.IGNORECASE),
+]
+NUMERIC_DATE = re.compile(r"\b(?P<d>\d{1,2})[./](?P<m>\d{2})\b")  # "15.12"; "1.5 saat" is not a date
 TODAY_WORDS = re.compile(r"\btoday\b|bu ?gün|сегодня", re.IGNORECASE)
 TOMORROW_WORDS = re.compile(r"\btomorrow\b|sabah|завтра", re.IGNORECASE)
-RELAXED = ", so I used the first free time that fits on "  # part of the note _true_reason() adds
-RELAXED_REPLY = (
-    "Here's a plan, but not everything fit where you asked: each block's reason says where it went instead."
+# Part of the note _true_reason() adds, in each language: relaxed() looks for it.
+RELAXED_MARKERS = (
+    ", so I used the first free time that fits on ",
+    " günü ilk uyğun boş vaxta qoydum",
+    ", поэтому я поставил",
 )
+RELAXED_REPLY = lang.t("relaxed_reply", "en")
+
+
+class Problem(str):
+    """An error for the repair round that also carries what the user should be told, in their language."""
+
+    def __new__(cls, text: str, user: str | None = None):
+        self = super().__new__(cls, text)
+        self.user = user
+        return self
+
+
+class NoRoom(ValueError):
+    def __init__(self, text: str, user: str):
+        super().__init__(text)
+        self.user = user
 
 
 def names_part(message: str, part: str) -> bool:
@@ -64,12 +106,27 @@ def names_day(message: str, day: date | None, today: date) -> bool:
         return True
     if day == today + timedelta(days=1) and TOMORROW_WORDS.search(message):
         return True
+    if (day.day, day.month) in _dates_in(message):
+        return True
     return bool(WEEKDAY_WORDS[day.weekday()].search(message))
+
+
+def _dates_in(message: str) -> set[tuple[int, int]]:
+    """(day, month) pairs written in the message: "15 dekabr", "Dec 15", "dekabrın 15-i", "15.12"."""
+    found = set()
+    for pattern in DATES:
+        for m in pattern.finditer(message):
+            month = next(int(k[1:]) for k, v in m.groupdict().items() if k.startswith("m") and v)
+            found.add((int(m["d"]), month))
+    for m in NUMERIC_DATE.finditer(message):
+        if 1 <= int(m["m"]) <= 12:
+            found.add((int(m["d"]), int(m["m"])))
+    return found
 
 
 def relaxed(plan: Plan) -> bool:
     """True if code had to place a block somewhere else than the model asked (its reply may be wrong then)."""
-    return any(RELAXED in op.reason for op in plan.operations)
+    return any(marker in op.reason for op in plan.operations for marker in RELAXED_MARKERS)
 
 
 # The model's answer format, deliberately separate from the API contract: the model picks what and roughly
@@ -106,7 +163,11 @@ async def propose(
     """Ask the model for a plan. With `previous` and `errors`, ask it to repair that plan."""
     messages = [
         {"role": "system", "content": SYSTEM_PROMPT},
-        {"role": "user", "content": f"{ctx.text}\n\nUser request: {request_text}"},
+        {
+            "role": "user",
+            "content": f"{ctx.text}\n\nUser request: {request_text}\n"
+            f'Write "reason" and "reply" in {lang.NAMES[lang.detect(request_text)]}.',
+        },
     ]
     if previous is not None:
         problems = "\n".join(f"- {e}" for e in errors or [])
@@ -120,7 +181,9 @@ async def propose(
     return await llm.chat_json("planner", messages, LLMPlan)
 
 
-def to_plan(proposal: LLMPlan, ctx: PlannerContext, req: MessageRequest) -> tuple[Plan | None, list[str]]:
+def to_plan(
+    proposal: LLMPlan, ctx: PlannerContext, req: MessageRequest, need_titles: bool = False
+) -> tuple[Plan | None, list[str]]:
     """Turn the model's answer into a contract Plan with exact times.
 
     Returns (plan, []) on success, (None, errors) if something can't be placed or
@@ -134,7 +197,10 @@ def to_plan(proposal: LLMPlan, ctx: PlannerContext, req: MessageRequest) -> tupl
     ordered = sorted(proposal.operations, key=lambda op: {"delete": 0, "move": 1, "schedule": 2}[op.op])
     operations: list[Operation] = []
     errors: list[str] = []
+    single = len(proposal.operations) == 1
     for op in ordered:
+        if single and op.op != "delete" and not (op.op == "schedule" and op.task):
+            op = _users_time(_users_day(op, req.message, finder), req.message)
         try:
             if op.op == "delete":
                 event = events[_label(op.event, ctx.event_ids, "event")]
@@ -149,16 +215,26 @@ def to_plan(proposal: LLMPlan, ctx: PlannerContext, req: MessageRequest) -> tupl
                 minutes = op.minutes or int((event.end - event.start).total_seconds() // 60)
                 task = tasks.get(event.task_id)
                 deadline = task.deadline if task else None
-                slot, reason = _place(finder, op, minutes, event.title, deadline, req.message)
+                personal = task is None  # not tied to a task: a personal event, free of work hours
+                slot, reason = _place(finder, op, minutes, event.title, deadline, req.message, personal)
                 finder.reserve(event.id, slot)
                 operations.append(MoveOp(event_id=event.id, start=slot.start, end=slot.end, reason=reason))
 
             else:  # schedule
                 task = tasks[_label(op.task, ctx.task_ids, "task")] if op.task else None
-                title = op.title or (task.title if task else "New block")
+                if not (op.title or task) and need_titles:
+                    # live: "kino" became "New block" in the calendar; the repair round asks for a name
+                    raise ValueError('A new block without a task needs a short "title", e.g. "Kino".')
+                title = op.title or (task.title if task else lang.t("new_block", lang.detect(req.message)))
                 minutes = op.minutes or (planned_minutes(task, req) if task else DEFAULT_MINUTES)
                 slot, reason = _place(
-                    finder, op, minutes, title, task.deadline if task else None, req.message
+                    finder,
+                    op,
+                    minutes,
+                    title,
+                    task.deadline if task else None,
+                    req.message,
+                    task is None,
                 )
                 finder.reserve(object(), slot)
                 operations.append(
@@ -172,7 +248,7 @@ def to_plan(proposal: LLMPlan, ctx: PlannerContext, req: MessageRequest) -> tupl
                 )
         # Collect every problem instead of stopping at the first, so one repair round can fix them all.
         except ValueError as exc:
-            errors.append(str(exc))
+            errors.append(Problem(str(exc), getattr(exc, "user", None)))
 
     errors += _short_splits(operations, tasks, req)
     if errors:
@@ -229,6 +305,7 @@ def _place(
     title: str,
     deadline: datetime | None,
     message: str,
+    personal: bool = False,
 ) -> tuple[Slot, str]:
     """Find exact times, relaxing only what the user did NOT ask for. Returns the slot and a true reason.
 
@@ -249,6 +326,11 @@ def _place(
     # The model sometimes leaves keep_day false for "tomorrow evening" (then the gym moved to another day).
     # Unlike keep_part, its true is still trusted: day names come in more forms than these words cover.
     keep_day = op.keep_day or names_day(message, day, finder.now.date())
+    # Work hours are for tasks Tempo places on its own. Football the user wants "this evening", a time they
+    # named, or any personal event may use the whole waking day (live: 2 h of football with work hours
+    # 09:00-18:00 never fit the evening and ended up in the afternoon).
+    anytime = personal or keep_part or at is not None
+    language = lang.detect(message)
 
     # Relax only what the user did not ask for (keep_day / keep_part); the deadline is never relaxed.
     attempts = [(day, op.part)]
@@ -260,18 +342,81 @@ def _place(
             attempts.append((None, "any"))
 
     for try_day, try_part in attempts:
-        slot = finder.find(minutes, day=try_day, part=try_part, at=at, deadline=deadline)
+        # Work hours first ("Friday morning" reading at 09:00, not 07:00); the waking day only when allowed
+        # and needed ("football in the evening" when work ends at 18:00).
+        slot = finder.find(minutes, day=try_day, part=try_part, at=at, deadline=deadline) or (
+            finder.find(minutes, day=try_day, part=try_part, at=at, deadline=deadline, anytime=True)
+            if anytime
+            else None
+        )
         if slot is not None:
-            return slot, _true_reason(op, day, (try_day, try_part), slot)
+            outside_hours = (
+                (try_day, try_part) != (day, op.part)
+                and not anytime
+                and (
+                    finder.find(minutes, day=day, part=op.part, at=at, deadline=deadline, anytime=True)
+                    is not None
+                )
+            )
+            return slot, _true_reason(op, day, (try_day, try_part), slot, outside_hours, language)
 
     where = f"on {day:%a %d %b}" if day else "this week"
     when = f" at {op.time}" if at else ("" if op.part == "any" else f" in the {op.part}")
     last_day, last_part = attempts[-1]
-    if deadline is not None and finder.find(minutes, day=last_day, part=last_part, at=at, deadline=None):
+    if deadline is not None and finder.find(
+        minutes, day=last_day, part=last_part, at=at, deadline=None, anytime=anytime
+    ):
         due = f"{deadline:%a %d %b %H:%M}"
         raise ValueError(f"No free {minutes} min for '{title}' before its deadline ({due}).")
-    hint = f" Free time that day: {finder.free_time(day)}." if day else ""
-    raise ValueError(f"No free {minutes} min for '{title}' {where}{when}.{hint}")
+    free = finder.free_time(day) if day else ""
+    hint = f" Free time that day: {free}." if day else ""
+    if free == "none":
+        free = lang.t("no_free", language)
+    user = lang.t(
+        "no_room",
+        language,
+        minutes=minutes,
+        title=title,
+        where=lang.where(day, op.part, op.time if at else None, language),
+        free=lang.t("free", language, free=free) if day else "",
+    )
+    raise NoRoom(f"No free {minutes} min for '{title}' {where}{when}.{hint}", user)
+
+
+def _users_day(op: LLMOperation, message: str, finder: SlotFinder) -> LLMOperation:
+    """Use the one day the user named when the model chose another day for their single new or moved block.
+
+    Live: "15 dekabr axşam futbol" went to Sat 19 and "Cümə axşamı" (Thursday) to Friday; the model reads
+    dates and Azerbaijani weekdays badly. Only for one personal block: in "plan my week, exam on Friday"
+    the day named is the exam's, not the study blocks'.
+    """
+    named = _named_day(message, finder)
+    if named is None:
+        return op
+    try:
+        day = _parse_day(op.day, op.title or "block", finder.last_day)
+    except ValueError:
+        return op  # a day outside the week stays an error for the repair round
+    if day is not None and names_day(message, day, finder.now.date()):
+        return op
+    part = _named_part(message) if op.part == "any" else op.part
+    return op.model_copy(update={"day": named.isoformat(), "keep_day": True, "part": part})
+
+
+# "19:30", "saat 19:30-da". Only with ":"; "17.12" is a date.
+CLOCK = re.compile(r"(?<![\d:])([01]?\d|2[0-3]):([0-5]\d)(?![\d:])")
+
+
+def _users_time(op: LLMOperation, message: str) -> LLMOperation:
+    """Use the one clock time the user wrote, if the model left it out or changed it.
+
+    Live: "17.12 saat 19:30-da 2 saat kino" came back with no time and went to 19:10.
+    """
+    times = {(int(h), int(m)) for h, m in CLOCK.findall(message)}
+    if len(times) != 1:
+        return op
+    h, m = times.pop()
+    return op.model_copy(update={"time": f"{h:02d}:{m:02d}"})
 
 
 def _named_day(message: str, finder: SlotFinder) -> date | None:
@@ -288,20 +433,35 @@ def _named_part(message: str) -> str:
     return named[0] if len(named) == 1 else "any"
 
 
-def _true_reason(op: LLMOperation, day: date | None, used: tuple, slot: Slot) -> str:
+def _true_reason(
+    op: LLMOperation,
+    day: date | None,
+    used: tuple,
+    slot: Slot,
+    outside_hours: bool = False,
+    language: str = "en",
+) -> str:
     """The model's reason, plus a note when code had to search another day or part of the day than asked.
 
     `used` is the (day, part) search that found the slot; anything but the first one means code relaxed.
+    outside_hours: the asked time was free but outside work hours (then "was full" would be untrue).
     """
     if used == (day, op.part):
         return op.reason
-    if day and op.part != "any":
-        full = f"{day:%A} {op.part} was full"
+    asked = lang.day_and_part(day, op.part, language)
+    if outside_hours:
+        full = lang.t("outside_hours", language, asked=asked)
     elif day:
-        full = f"{day:%A} was full"
+        full = lang.t("was_full", language, asked=asked)
     else:
-        full = f"No {op.part} time was free this week"
-    return f"{op.reason.rstrip()} {full}{RELAXED}{slot.start:%A}."
+        part = (
+            op.part if language == "en" else lang.PARTS.get(language, lang.PARTS["en"]).get(op.part, op.part)
+        )
+        full = lang.t("week_full", language, part=part)
+    used_day = lang.weekday(slot.start.date(), language)
+    if language == "en":
+        full = full[:1].upper() + full[1:]
+    return f"{op.reason.rstrip()} {full}{lang.t('relaxed', language, day=used_day)}"
 
 
 def _check_not_fixed(event, label: str | None) -> None:

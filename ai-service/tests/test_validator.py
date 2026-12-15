@@ -103,13 +103,13 @@ def test_in_the_past(req):
 
 
 def test_before_work_hours(req):
-    [error] = validate(plan(move(READING_EVENT, 27, "07:00", "08:30")), req)
-    assert "outside work hours (09:00-22:00)" in error
+    [error] = validate(plan(move(READING_EVENT, 27, "06:00", "06:50")), req)
+    assert "outside planning hours (07:00-23:00)" in error
 
 
 def test_after_work_hours(req):
-    [error] = validate(plan(move(READING_EVENT, 27, "21:00", "22:30")), req)
-    assert "outside work hours" in error
+    [error] = validate(plan(move(READING_EVENT, 27, "22:00", "23:30")), req)
+    assert "outside planning hours" in error
 
 
 def test_crosses_midnight(req):

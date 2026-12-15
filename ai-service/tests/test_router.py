@@ -64,6 +64,37 @@ def test_context_includes_last_plan_reasons(base_request):
 # ------------------------------------------------------------------ conversion
 
 
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Axşamlar futbola baxmağı xoşlayıram, 2 saatlıq",
+        "I like watching football in the evenings, 2 hours",
+        "Hər gün yarım saat kitab oxumaq istəyirəm",
+        "Хочу читать полчаса каждый день",
+    ],
+)
+def test_wanting_time_for_something_is_a_request(ctx, message):
+    # Live: the model called this chitchat and replied "I'll set aside 2 hours" without planning anything.
+    result = to_result(output(reply="I'll set aside 2 hours."), ctx, message)
+    assert result.intents == ["schedule_change"]
+    assert result.reply is None
+
+
+@pytest.mark.parametrize(
+    "message",
+    ["I have football every Tuesday", "I like it", "Bu gün 2 saat oxudum, xoşladım", "я часто устаю"],
+)
+def test_statements_without_a_wish_for_time_stay_chitchat(ctx, message):
+    assert to_result(output(), ctx, message).intents == ["chitchat"]
+
+
+def test_a_report_with_a_duration_is_not_turned_into_a_request(ctx):
+    result = to_result(
+        output(intents=["reflection"], events=[event()]), ctx, "I wanted 2 hours but missed it"
+    )
+    assert "schedule_change" not in result.intents
+
+
 def test_event_label_becomes_task_id(ctx):
     result = to_result(output(intents=["reflection"], events=[event()]), ctx)
     [e] = result.events

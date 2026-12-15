@@ -48,7 +48,7 @@ def test_block_never_starts_where_free_time_ends(finder):
 
 
 def test_evening_part(finder):
-    assert hhmm(finder.find(60, day=FRI, part="evening")) == "Fri 17:00-18:00"
+    assert hhmm(finder.find(60, day=FRI, part="evening")) == "Fri 18:00-19:00"  # evening starts at 18:00
 
 
 def test_reserved_blocks_are_respected_with_break(finder):
@@ -84,8 +84,9 @@ def test_days_outside_the_week_or_in_the_past_have_nothing(finder):
 
 
 def test_free_time_text(finder):
-    assert finder.free_time(THU) == "09:00-09:50, 11:40-22:00"
-    assert finder.free_time(WED) == "14:00-22:00"
+    # the waking day (07:00-23:00), not work hours: the user may ask for times outside them
+    assert finder.free_time(THU) == "07:00-09:50, 11:40-23:00"
+    assert finder.free_time(WED) == "14:00-23:00"
 
 
 def test_round_up():

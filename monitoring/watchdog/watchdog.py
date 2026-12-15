@@ -173,7 +173,8 @@ class Watchdog:
         usage = shutil.disk_usage(self.config.disk_path)
         return usage.free / usage.total
 
-    def observe(self, check: str, ok: bool, severity: str, down_text: str, up_text: str, after=None) -> None:
+    def observe(self, check: str, ok: bool, severity: str, down_text: str, up_text: str, after=None,
+                show_threshold: bool = False) -> None:
         """Count consecutive failures per check and send ALERT / reminder / RESOLVED messages."""
         after = after or self.config.fails_to_alert
         s = self.state.setdefault(check, {"fails": 0, "last_sent": None, "alerting": False})
@@ -187,7 +188,8 @@ class Watchdog:
         first = s["last_sent"] is None
         if s["fails"] >= after and (first or now - s["last_sent"] >= self.config.remind_every):
             prefix = f"[{severity}] " + ("" if first else "(still failing) ")
-            if self.notify(prefix + down_text):  # if delivery failed, try again on the next pass
+            note = f" Failed {s['fails']} consecutive checks (threshold: {after})." if show_threshold else ""
+            if self.notify(prefix + down_text + note):  # if delivery failed, try again on the next pass
                 s.update(last_sent=now, alerting=True)
 
     def tick(self) -> None:
@@ -198,7 +200,7 @@ class Watchdog:
             code, _ = self.fetch(url + "/health/live")
             live = code == 200
             self.observe(f"{name}.live", live, "ALERT",
-                         f"{label} is DOWN. Health checks failed {cfg.fails_to_alert} times consecutively.",
+                         f"{label} is DOWN. Health checks failed {cfg.fails_to_alert} times consecutively (threshold: {cfg.fails_to_alert}).",
                          f"{label} is back up.")  # fmt: skip
             if live:
                 _, body = self.fetch(url + "/health/ready")
@@ -223,7 +225,7 @@ class Watchdog:
             detail = next((d for d in map(failure_detail, bad) if d), "")
             self.observe(f"dep.{dependency}", not bad, "ALERT",
                          message + (f" ({detail})" if detail else ""),
-                         f"{dependency} is reachable again.")  # fmt: skip
+                         f"{dependency} is reachable again.", show_threshold=True)  # fmt: skip
 
         if postgres_ok:  # heartbeat ages are read from PostgreSQL by the backend; unknown while it is down
             ages = {}

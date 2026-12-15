@@ -41,7 +41,7 @@ def api_slow(now):
     )
     if len(found) == 5 and all(avg > 3 for _, avg in found):
         average = sum(avg for _, avg in found) / 5
-        return [Hit(f"Tempo API is slow. Average response time: {average:.1f}s over 5 minutes.")]
+        return [Hit(f"Tempo API is slow. Average response time: {average:.1f}s over 5 minutes (threshold: 3s).")]
     return []
 
 
@@ -52,7 +52,7 @@ def app_errors(now):
         [now - minutes(5)],
     )[0]
     return (
-        [Hit(f"Tempo backend error spike: {count} errors in the last 5 minutes.")]
+        [Hit(f"Tempo backend error spike: {count} errors in the last 5 minutes (threshold: 10).")]
         if count >= 10
         else []
     )
@@ -66,8 +66,12 @@ def failed_logins(now):
         [now - minutes(5)],
     )
     return [
-        Hit(f"Possible brute-force login attempt detected for account {ref}.", key=ref)
-        for ref, _ in found
+        Hit(
+            f"Possible brute-force login attempt detected for account {ref}: "
+            f"{n} failed logins in 5 minutes (threshold: 10).",
+            key=ref,
+        )
+        for ref, n in found
     ]
 
 
@@ -82,7 +86,8 @@ def ai_failures(now):
     if total >= 10 and failed / total > 0.20:
         return [
             Hit(
-                f"Tempo AI service failure rate is {round(100 * failed / total)}%. Check Ollama and model availability."
+                f"Tempo AI service failure rate is {round(100 * failed / total)}% in the last 5 minutes (threshold: 20%). "
+                "Check Ollama and model availability."
             )
         ]
     return []
@@ -99,7 +104,7 @@ def ai_slow(now):
         [now - minutes(30)],
     )
     if len(found) == 5 and all(ms > 30_000 for (ms,) in found):
-        return [Hit("Tempo AI responses are unusually slow: 5 consecutive calls took over 30 s.")]
+        return [Hit("Tempo AI responses are unusually slow: 5 consecutive calls took over 30 s (threshold: 30 s).")]
     return []
 
 
@@ -115,7 +120,7 @@ def invalid_ai_output(now):
     if total >= 20 and bad / total > 0.10:
         return [
             Hit(
-                f"AI output format degraded: {round(100 * bad / total)}% of outputs failed the JSON schema."
+                f"AI output format degraded: {round(100 * bad / total)}% of outputs failed the JSON schema (threshold: 10%)."
             )
         ]
     return []
@@ -137,7 +142,8 @@ def scheduling_errors(now):
     if rejected:
         return [
             Hit(
-                "Tempo scheduling validation failed. Invalid schedule rejected; check scheduling logic."
+                f"Tempo scheduling validation failed. Invalid schedule rejected; check scheduling logic. "
+                f"{rejected} plan(s) rejected in the last 5 minutes (threshold: 1)."
             )
         ]
     return []
@@ -152,7 +158,7 @@ def plan_rejection_rate(now):
     if total >= 5 and rejected / total > 0.15:
         return [
             Hit(
-                f"Planner quality dropped: {round(100 * rejected / total)}% of plans rejected in the last hour."
+                f"Planner quality dropped: {round(100 * rejected / total)}% of plans rejected in the last hour (threshold: 15%)."
             )
         ]
     return []

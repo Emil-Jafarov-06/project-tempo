@@ -59,7 +59,7 @@ def test_service_down_alerts_on_third_failure_only_once(h):
     h.tick(2)
     assert h.sent == []  # 2 failures are not enough
     h.tick(1)
-    assert h.sent == ["[ALERT] Tempo AI service is DOWN. Health checks failed 3 times consecutively."]
+    assert h.sent == ["[ALERT] Tempo AI service is DOWN. Health checks failed 3 times consecutively (threshold: 3)."]
     h.tick(5)
     assert len(h.sent) == 1  # no repeat inside the 15-minute cooldown
 
@@ -92,7 +92,7 @@ def test_dependency_down_uses_the_ready_body(h):
     h.world.responses["http://ai/health/ready"] = (
         503, {"status": "degraded", "checks": {"postgres": "ok", "qdrant": "down", "ollama": "ok"}})  # fmt: skip
     h.tick(3)
-    assert h.sent == ["[ALERT] Tempo vector database is unavailable. Semantic memory retrieval may be affected."]
+    assert h.sent == ["[ALERT] Tempo vector database is unavailable. Semantic memory retrieval may be affected. Failed 3 consecutive checks (threshold: 3)."]
     h.world.responses["http://ai/health/ready"] = (200, OK_READY)
     h.tick()
     assert h.sent[-1] == "[RESOLVED] qdrant is reachable again."
@@ -109,14 +109,14 @@ def test_mock_mode_still_requires_postgres(h):
     h.world.responses["http://ai/health/ready"] = (
         503, {"mode": "mock", "checks": {"postgres": "down", "qdrant": "down", "ollama": "down"}})  # fmt: skip
     h.tick(3)
-    assert h.sent == ["[ALERT] Tempo database is unavailable. Check PostgreSQL connectivity."]
+    assert h.sent == ["[ALERT] Tempo database is unavailable. Check PostgreSQL connectivity. Failed 3 consecutive checks (threshold: 3)."]
 
 
 def test_missing_model_reason_is_included(h):
     h.world.responses["http://ai/health/ready"] = (
         503, {"checks": {"postgres": "ok", "qdrant": "ok", "ollama": "missing model: bge-m3"}})  # fmt: skip
     h.tick(3)
-    assert h.sent[0].endswith("Check Ollama and model availability. (missing model: bge-m3)")
+    assert "Check Ollama and model availability. (missing model: bge-m3)" in h.sent[0] and "threshold: 3" in h.sent[0]
 
 
 def test_dict_style_checks_from_the_backend_are_understood():
@@ -126,7 +126,7 @@ def test_dict_style_checks_from_the_backend_are_understood():
         503, {"checks": {"postgres": {"ok": False, "error": "OperationalError"},
                          "qdrant": {"ok": True}, "ollama": {"ok": True}}})  # fmt: skip
     h.tick(3)
-    assert h.sent == ["[ALERT] Tempo database is unavailable. Check PostgreSQL connectivity. (OperationalError)"]
+    assert h.sent == ["[ALERT] Tempo database is unavailable. Check PostgreSQL connectivity. (OperationalError) Failed 3 consecutive checks (threshold: 3)."]
 
 
 def test_unreachable_ready_endpoint_does_not_cause_false_dependency_alerts(h):

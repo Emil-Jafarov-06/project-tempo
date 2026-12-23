@@ -13,6 +13,8 @@ export interface UiStrings {
     preferences: string;
     profile: string;
     calendar: string;
+    chat: string;
+    insights: string;
     logout: string;
   };
   profilePage: {
@@ -46,6 +48,8 @@ const DICTIONARY: Record<UiLanguage, UiStrings> = {
       preferences: "Preferences",
       profile: "Profile",
       calendar: "Calendar",
+      chat: "Chat",
+      insights: "Insights",
       logout: "Log out",
     },
     profilePage: {
@@ -77,6 +81,8 @@ const DICTIONARY: Record<UiLanguage, UiStrings> = {
       preferences: "Tənzimləmələr",
       profile: "Profil",
       calendar: "Təqvim",
+      chat: "Söhbət",
+      insights: "Analitika",
       logout: "Çıxış",
     },
     profilePage: {
@@ -108,6 +114,8 @@ const DICTIONARY: Record<UiLanguage, UiStrings> = {
       preferences: "Настройки",
       profile: "Профиль",
       calendar: "Календарь",
+      chat: "Чат",
+      insights: "Аналитика",
       logout: "Выйти",
     },
     profilePage: {
@@ -139,6 +147,8 @@ const DICTIONARY: Record<UiLanguage, UiStrings> = {
       preferences: "Tercihler",
       profile: "Profil",
       calendar: "Takvim",
+      chat: "Sohbet",
+      insights: "İstatistik",
       logout: "Çıkış",
     },
     profilePage: {

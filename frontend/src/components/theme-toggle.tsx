@@ -5,19 +5,19 @@ import { Moon, Sun } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 import { useTheme } from "@/components/theme-provider";
 import { updateAccount } from "@/lib/api";
-import { getThemeOption } from "@/lib/themes";
+import { formatThemeId } from "@/lib/themes";
 import { cn } from "@/lib/utils";
 
 export function ThemeToggle({ className }: { className?: string }) {
-  const { theme, toggleTheme } = useTheme();
+  const { palette, mode, toggleTheme } = useTheme();
   const { isAuthenticated, setUserState } = useAuth();
-  const isDark = getThemeOption(theme).isDark;
+  const isDark = mode === "dark";
 
   function handleClick() {
-    const next = isDark ? "light" : "dark";
+    const nextMode = isDark ? "light" : "dark";
     toggleTheme();
     if (isAuthenticated) {
-      void updateAccount({ theme: next })
+      void updateAccount({ theme: formatThemeId(palette, nextMode) })
         .then(setUserState)
         .catch(() => {
           // Local theme already applied; ignore background sync errors.

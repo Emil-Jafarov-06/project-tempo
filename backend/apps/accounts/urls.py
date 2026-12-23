@@ -5,6 +5,7 @@ from apps.accounts.views import (
     AccountView,
     AvatarView,
     ChangePasswordView,
+    DemoLoginView,
     MeView,
     ProfileView,
     RegisterView,
@@ -13,6 +14,7 @@ from apps.accounts.views import (
 urlpatterns = [
     path("auth/register/", RegisterView.as_view(), name="auth-register"),
     path("auth/login/", TokenObtainPairView.as_view(), name="auth-login"),
+    path("auth/demo/", DemoLoginView.as_view(), name="auth-demo"),
     path("auth/refresh/", TokenRefreshView.as_view(), name="auth-refresh"),
     path("auth/me/", MeView.as_view(), name="auth-me"),
     path("account/", AccountView.as_view(), name="account"),

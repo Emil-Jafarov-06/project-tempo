@@ -1,11 +1,11 @@
 "use client";
 
-import { Sparkles } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 
 import { useAuth } from "@/components/auth-provider";
+import { TempoLogo } from "@/components/tempo-logo";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { extractErrorMessage } from "@/lib/api";
 
@@ -49,9 +49,7 @@ export default function RegisterPage() {
 
       <div className="animate-scale-in w-full max-w-md rounded-2xl border border-slate-200 bg-white p-8 shadow-sm dark:border-slate-800 dark:bg-slate-900">
         <div className="animate-fade-up mb-6 flex items-center gap-2.5">
-          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-600 text-white">
-            <Sparkles className="h-5 w-5" />
-          </span>
+          <TempoLogo className="h-9 w-9" />
           <div>
             <h1 className="text-xl font-bold text-slate-900 dark:text-white">
               Create your Tempo account

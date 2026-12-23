@@ -16,6 +16,7 @@ from apps.accounts.serializers import (
     RegisterSerializer,
     UserSerializer,
 )
+from apps.core.demo_seed import get_or_create_demo_user, seed_demo_data
 
 
 class TokensSerializer(serializers.Serializer):
@@ -77,6 +78,32 @@ class MeView(APIView):
             {
                 "user": UserSerializer(request.user, context={"request": request}).data,
                 "profile": ProfileSerializer(profile).data,
+            }
+        )
+
+
+class DemoLoginView(APIView):
+    """One-click demo account login + optional data reset for live presentations."""
+
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    @extend_schema(responses={200: AuthResponseSerializer})
+    def post(self, request: Request) -> Response:
+        reset = bool(request.data.get("reset", True)) if isinstance(request.data, dict) else True
+        user = get_or_create_demo_user()
+        if reset:
+            seed_demo_data(user, reset=True)
+        profile = _get_or_create_profile(user)
+        refresh = RefreshToken.for_user(user)
+        return Response(
+            {
+                "user": UserSerializer(user, context={"request": request}).data,
+                "profile": ProfileSerializer(profile).data,
+                "tokens": {
+                    "access": str(refresh.access_token),
+                    "refresh": str(refresh),
+                },
             }
         )
 

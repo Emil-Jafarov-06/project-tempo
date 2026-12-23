@@ -113,13 +113,13 @@ def test_account_settings_password_and_avatar(tmp_path, settings):
     # Update website UI language & theme (should NOT change AI profile.language)
     patch_acc = client.patch(
         "/api/account/",
-        {"name": "Ali M", "ui_language": "az", "theme": "dark"},
+        {"name": "Ali M", "ui_language": "az", "theme": "emerald:dark"},
         format="json",
     )
     assert patch_acc.status_code == 200
     assert patch_acc.json()["name"] == "Ali M"
     assert patch_acc.json()["ui_language"] == "az"
-    assert patch_acc.json()["theme"] == "dark"
+    assert patch_acc.json()["theme"] == "emerald:dark"
     assert client.get("/api/profile/").json()["language"] == "en"
 
     # Change password: wrong current password rejected
@@ -162,3 +162,21 @@ def test_account_settings_password_and_avatar(tmp_path, settings):
     del_resp = client.delete("/api/account/avatar/")
     assert del_resp.status_code == 200
     assert del_resp.json()["avatar_url"] is None
+
+
+@pytest.mark.django_db
+def test_demo_login_seeds_presentation_data():
+    client = APIClient()
+    res = client.post("/api/auth/demo/", {"reset": True}, format="json")
+    assert res.status_code == 200
+    body = res.json()
+    assert body["user"]["email"] == "demo@tempo.app"
+    assert body["profile"]["timezone"] == "Asia/Baku"
+    assert len(body["profile"]["goals"]) == 3
+    assert "access" in body["tokens"]
+
+    client.credentials(HTTP_AUTHORIZATION=f"Bearer {body['tokens']['access']}")
+    assert len(client.get("/api/tasks/").json()) == 4
+    insights = client.get("/api/insights/").json()
+    assert insights["sample_size"] == 22
+    assert insights["ai_ready"] is True

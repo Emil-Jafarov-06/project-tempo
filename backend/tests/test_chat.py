@@ -1,4 +1,6 @@
+from datetime import datetime, timedelta
 from unittest.mock import MagicMock, patch
+from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
@@ -93,7 +95,9 @@ def test_chat_bridge_builds_valid_payload_and_persists_plan_and_events():
         "analyzer_summary",
         "last_plan",
     }
-    assert sent_payload["calendar"]["week_start"] == "2026-12-07"
+    # a current or past week is sent as the 7 days from today ("tomorrow" is always in the window)
+    today_in_baku = datetime.now(ZoneInfo("Asia/Baku")).date()
+    assert sent_payload["calendar"]["week_start"] == today_in_baku.isoformat()
     assert len(sent_payload["tasks"]) == 1
 
     # Verify DB persistence
@@ -210,3 +214,29 @@ def test_conversations_crud_isolation_and_memories_proxy():
     with patch("apps.chat.ai_client.httpx.delete", return_value=mock_del):
         del_res = alice.delete("/api/memories/m1/")
     assert del_res.status_code == 204
+
+
+@pytest.mark.django_db
+def test_ai_window_is_the_next_7_days_or_the_future_week_shown():
+    from django.contrib.auth import get_user_model
+
+    from apps.chat.ai_client import build_message_request
+
+    user = get_user_model().objects.create_user(
+        email="win@example.com", password="strongpassword123"
+    )
+    today = datetime.now(ZoneInfo("UTC")).date()  # profile default timezone
+    monday = today - timedelta(days=today.weekday())
+
+    # current week (or nothing): from today, so a Sunday's "tomorrow" is inside the window
+    assert build_message_request(user, "x")["calendar"]["week_start"] == today.isoformat()
+    assert (
+        build_message_request(user, "x", week_start=monday)["calendar"]["week_start"]
+        == today.isoformat()
+    )
+    # a future week the user is looking at is kept
+    next_week = monday + timedelta(days=7)
+    assert (
+        build_message_request(user, "x", week_start=next_week)["calendar"]["week_start"]
+        == next_week.isoformat()
+    )

@@ -44,6 +44,11 @@ def build_message_request(
     tz = _user_zone(profile)
     now = datetime.now(tz)
     target_week_start = week_start or _monday_of_week(now.date())
+    # The AI plans inside the 7 days from week_start. For the current (or a past) week, start
+    # today instead of Monday: otherwise on a Sunday "tomorrow" lies outside the window and the
+    # AI ignores the named day. A future week the user is looking at is kept as it is.
+    if target_week_start <= now.date():
+        target_week_start = now.date()
 
     # Recent chat history scoped to the active conversation (up to last 10 turns, oldest first)
     msg_qs = ChatMessage.objects.filter(user=user)

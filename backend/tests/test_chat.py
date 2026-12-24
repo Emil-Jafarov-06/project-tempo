@@ -108,6 +108,7 @@ def test_chat_bridge_builds_valid_payload_and_persists_plan_and_events():
     assert log_entry.category == "Study"
     assert log_entry.outcome == "missed"
 
+
     # GET returns full conversation history
     history = alice.get("/api/chat/messages/").json()
     assert len(history) == 2
@@ -240,3 +241,30 @@ def test_ai_window_is_the_next_7_days_or_the_future_week_shown():
         build_message_request(user, "x", week_start=next_week)["calendar"]["week_start"]
         == next_week.isoformat()
     )
+
+@pytest.mark.django_db
+def test_a_reported_done_task_is_closed():
+    # live: "I finished physics" was logged, but the task stayed open
+    bob = _auth_client("done@example.com")
+    task = bob.post(
+        "/api/tasks/", {"title": "Physics homework", "est_minutes": 90}, format="json"
+    ).json()
+    reply = {
+        "request_id": "req-1",
+        "intents": ["reflection"],
+        "reply": "Nice work!",
+        "events": [
+            {"task_id": task["id"], "task_ref": "physics", "outcome": "done", "date": "2026-12-08"}
+        ],
+        "plan": None,
+        "plan_error": None,
+        "model_version": "mock-v0",
+    }
+    response = MagicMock(status_code=200)
+    response.json.return_value = reply
+    with patch("apps.chat.ai_client.httpx.post", return_value=response):
+        res = bob.post(
+            "/api/chat/messages/", {"message": "I finished physics today"}, format="json"
+        )
+    assert res.status_code == 201
+    assert bob.get(f"/api/tasks/{task['id']}/").json()["status"] == "done"

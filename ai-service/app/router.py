@@ -15,13 +15,14 @@ from uuid import UUID
 
 from pydantic import BaseModel
 
+from app import lang
 from app.context import RouterContext
 from app.llm import OllamaClient
 from app.schemas import DetectedEvent, Intent
 
 # The examples in prompts/router.md use the year 2030 on purpose: if the model copies an example date,
 # _event() drops it as a future date instead of storing a wrong one.
-PROMPT_VERSION = "router-v4"
+PROMPT_VERSION = "router-v5"
 SYSTEM_PROMPT = (Path(__file__).parent / "prompts" / "router.md").read_text(encoding="utf-8")
 
 
@@ -74,7 +75,11 @@ class RouteResult:
 async def route(llm: OllamaClient, ctx: RouterContext, message: str) -> RouterOutput:
     messages = [
         {"role": "system", "content": SYSTEM_PROMPT},
-        {"role": "user", "content": f"{ctx.text}\n\nLatest user message: {message}"},
+        {
+            "role": "user",
+            "content": f"{ctx.text}\n\nLatest user message: {message}\n"
+            f'Write "reply" in {lang.NAMES[lang.detect(message)]}.',
+        },
     ]
     return await llm.chat_json("router", messages, RouterOutput, temperature=0.1)
 
@@ -89,6 +94,16 @@ DURATION = re.compile(
 WISH = re.compile(
     r"xoşla(y|yı)ram|sevirəm|istəyirəm|istərdim|\bi(?:'d| would)? (like|love|want)\b|\bi'd love\b"
     r"|хочу|хотел|люблю|нравится",
+    re.IGNORECASE,
+)
+
+
+# The Router never changes the calendar, so a reply saying it did is false (live, after "I finished physics
+# but I'm very tired": "...gələn planlarda dinləmə vaxtlarına yer ayırdım", "I set aside rest time").
+PROMISED = re.compile(
+    r"\bI(?:'ve| have)? (scheduled|added|booked|set aside|reserved|planned|moved|blocked|put)\b"
+    r"|ayırdım|əlavə etdim|planladım|qoydum|köçürdüm|yerləşdirdim|ayırmışam|planlamışam"
+    r"|запланировал|добавил|поставил|выделил|перенёс|перенес",
     re.IGNORECASE,
 )
 
@@ -110,8 +125,21 @@ def to_result(output: RouterOutput, ctx: RouterContext, message: str = "") -> Ro
     if not events and "schedule_change" not in intents and wants_time(message):
         intents = [i for i in intents if i != "chitchat"] + ["schedule_change"]
     # When a plan follows, the Planner writes the reply.
-    reply = None if "schedule_change" in intents else (output.reply or "Got it.")
+    reply = None if "schedule_change" in intents else _reply(output.reply, intents, message)
     return RouteResult(intents, events, facts, reply)
+
+
+def _reply(text: str | None, intents: list[str], message: str) -> str:
+    """The model's reply, unless it promises a calendar change or (except for answers) is in another language.
+
+    Live: an Azerbaijani message about the gym got an English reply.
+    """
+    language = lang.detect(message)
+    if not text or PROMISED.search(text):
+        return lang.t("noted", language)
+    if lang.detect(text) != language and "question" not in intents:
+        return lang.t("noted", language)
+    return text
 
 
 def _event(raw: RouterEvent, ctx: RouterContext) -> DetectedEvent | None:

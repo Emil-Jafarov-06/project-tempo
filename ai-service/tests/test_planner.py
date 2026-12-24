@@ -5,7 +5,7 @@ import asyncio
 import pytest
 
 from app.context import build_context
-from app.planner import SYSTEM_PROMPT, LLMPlan, names_part, propose, relaxed, to_plan
+from app.planner import SYSTEM_PROMPT, LLMPlan, false_refusal, names_part, propose, relaxed, to_plan
 from app.schemas import CreateOp, DeleteOp, MessageRequest, MoveOp
 from app.validator import validate
 from tests.fakes import ScriptedLLM
@@ -484,3 +484,147 @@ def test_split_amount_chosen_by_the_user_is_kept(req, ctx):
     short = [{"op": "schedule", "task": "T1", "minutes": 30, "day": d} for d in ("2026-11-26", "2026-11-27")]
     plan, errors = to_plan(llm_plan(*short), ctx, req)
     assert errors == [] and len(plan.operations) == 2
+
+
+# ------------------------------------------------------------------ live test fixes (24 Dec)
+
+GYM_EVENT = "66666666-6666-4666-8666-666666666666"
+
+
+def with_event(base_request, title, start, end, task_id=None, event_id=GYM_EVENT, message=None):
+    base_request["calendar"]["events"].append(
+        {"id": event_id, "task_id": task_id, "title": title, "start": start, "end": end, "is_fixed": False}
+    )
+    if message:
+        base_request["message"] = message
+    req = MessageRequest.model_validate(base_request)
+    return req, build_context(req)
+
+
+def minutes(op) -> int:
+    return int((op.end - op.start).total_seconds() // 60)
+
+
+def test_split_blocks_are_trimmed_to_what_the_task_needs(req, ctx):
+    # live: "Read chapter 5" (90 min) came back as 90 + 60 + 30
+    proposal = llm_plan(
+        {"op": "schedule", "task": "T1", "minutes": 90, "day": "2026-11-26"},
+        {"op": "schedule", "task": "T1", "minutes": 60, "day": "2026-11-27"},
+        {"op": "schedule", "task": "T1", "minutes": 30, "day": "2026-11-28"},
+    )
+    plan, errors = to_plan(proposal, ctx, req)
+    assert errors == []
+    assert [minutes(op) for op in plan.operations] == [90, 27]  # needs 117 (90 x 1.3)
+
+
+def test_moving_a_scheduled_task_moves_its_block_instead_of_adding_new_ones(base_request):
+    # live: "move the presentation to Saturday morning" became two new blocks next to the existing one
+    req, ctx = with_event(
+        base_request,
+        "Gym",
+        "2026-11-26T18:00:00+04:00",
+        "2026-11-26T19:00:00+04:00",
+        task_id=GYM_TASK,
+        message="Move the gym to Saturday morning",
+    )
+    proposal = llm_plan(
+        {"op": "schedule", "task": "T2", "day": "2026-11-27", "part": "morning"},
+        {"op": "schedule", "task": "T2", "day": "2026-11-28", "part": "morning"},
+    )
+    plan, errors = to_plan(proposal, ctx, req)
+    assert errors == []
+    [op] = plan.operations
+    assert isinstance(op, MoveOp) and str(op.event_id) == GYM_EVENT
+    assert times(op) == "2026-11-28T09:00:00+04:00 / 2026-11-28T10:00:00+04:00"
+
+
+def test_a_fully_scheduled_task_is_not_scheduled_again(base_request):
+    req, ctx = with_event(
+        base_request, "Gym", "2026-11-26T18:00:00+04:00", "2026-11-26T19:00:00+04:00", task_id=GYM_TASK
+    )
+    assert "Gym | health" in ctx.text and "fully scheduled as E3" in ctx.text
+    plan, errors = to_plan(llm_plan({"op": "schedule", "task": "T2", "day": "2026-11-27"}), ctx, req)
+    assert plan is None
+    assert errors[0].user == "'Gym' already has all its time in your calendar, so there's nothing to add."
+
+
+def test_asking_for_more_time_is_not_trimmed(base_request):
+    req, ctx = with_event(
+        base_request,
+        "Gym",
+        "2026-11-26T18:00:00+04:00",
+        "2026-11-26T19:00:00+04:00",
+        task_id=GYM_TASK,
+        message="Add another gym session on Friday",
+    )
+    plan, errors = to_plan(llm_plan({"op": "schedule", "task": "T2", "day": "2026-11-27"}), ctx, req)
+    assert errors == [] and minutes(plan.operations[0]) == 60
+
+
+def test_resize_keeps_the_start(base_request):
+    # live: "make the team meeting 30 minutes shorter" moved 11:00-12:30 to 12:00-13:30
+    req, ctx = with_event(
+        base_request,
+        "Team meeting",
+        "2026-11-27T11:00:00+04:00",
+        "2026-11-27T12:30:00+04:00",
+        message="Make the team meeting 30 minutes shorter",
+    )
+    for kind in ("resize", "move"):  # the model's own "move" with a new length is read as a resize
+        plan, errors = to_plan(llm_plan({"op": kind, "event": "E3", "minutes": 60}), ctx, req)
+        assert errors == []
+        [op] = plan.operations
+        assert op.op == "resize" and times(op) == "2026-11-27T11:00:00+04:00 / 2026-11-27T12:00:00+04:00"
+    _, errors = to_plan(llm_plan({"op": "move", "event": "E3", "day": "2026-11-27"}), ctx, req)
+    assert "resize" in errors[0]  # same length: back to the model to give the new one
+
+
+def test_a_longer_event_must_not_run_into_the_next(base_request):
+    req, ctx = with_event(
+        base_request,
+        "Team meeting",
+        "2026-11-26T08:00:00+04:00",
+        "2026-11-26T09:00:00+04:00",
+        message="Make the team meeting longer",
+    )
+    _, errors = to_plan(llm_plan({"op": "resize", "event": "E2", "minutes": 120}), ctx, req)
+    assert errors[0].user == "I can't make 'Team meeting' 120 min long: the next event starts too soon."
+
+
+def test_false_fixed_refusal_goes_to_repair(base_request):
+    # live: "cancel my dentist appointment" -> "it's a fixed event"; it was not fixed
+    req, _ = with_event(
+        base_request,
+        "Dentist",
+        "2026-11-27T15:00:00+04:00",
+        "2026-11-27T16:00:00+04:00",
+        message="Cancel my dentist appointment",
+    )
+    [error] = false_refusal("That's a fixed event, so I can't cancel it.", req)
+    assert "'Dentist' is not [FIXED]" in error
+    lecture = req.model_copy(update={"message": "Move the algorithms lecture"})
+    assert false_refusal("The Algorithms lecture is fixed.", lecture) == []
+    assert false_refusal("Sure, which day?", req) == []
+
+
+def test_too_little_time_before_a_deadline_says_how_much_fits(base_request):
+    # live: 600 min of thesis due the next noon got the generic "I couldn't find a schedule..." reply
+    base_request["tasks"].append(
+        {
+            "id": "77777777-7777-4777-8777-777777777777",
+            "title": "Thesis draft",
+            "category": "writing",
+            "priority": "high",
+            "deadline": "2026-11-26T12:00:00+04:00",
+            "est_minutes": 600,
+            "status": "open",
+        }
+    )
+    base_request["message"] = "Plan my thesis draft"
+    req = MessageRequest.model_validate(base_request)
+    ctx = build_context(req)
+    label = next(k for k, v in ctx.task_ids.items() if str(v).startswith("7777"))
+    proposal = llm_plan(*[{"op": "schedule", "task": label, "minutes": 120} for _ in range(5)])
+    _, errors = to_plan(proposal, ctx, req)
+    assert errors[0].user.startswith("Only ") and "of the 600 min 'Thesis draft' needs" in errors[0].user
+    assert "(Thu 26 Nov, 12:00)" in errors[0].user

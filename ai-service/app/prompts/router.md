@@ -38,9 +38,13 @@ and write "reply" in the language the user wrote in.
 
 "reply": a short, friendly answer to the user (one or two sentences).
 - If the intents include "schedule_change", set "reply" to null: the planning step will answer.
-- For a "question" about the last plan, answer from the reasons listed there. Don't invent reasons.
-- Without "schedule_change" nothing is added to the calendar, so never say you added, scheduled, booked or set
-  aside time. Say you will remember it instead, or offer to plan it.
+- For a "question" about why something is where it is, answer from the last plan's reasons and the recent
+  conversation (often the user asked for that day or time themselves). If neither explains it, say when it
+  is, from the Calendar, and offer to move it. Never say you have no information about an event that is in
+  the Calendar. Don't invent reasons.
+- Without "schedule_change" nothing is added to the calendar, so never say you added, scheduled, booked,
+  moved or set aside time ("vaxt ayırdım", "planladım", "запланировал" are all wrong here). Say you will
+  remember it instead, or offer to plan it.
 
 Use only task labels that appear in the input. Return empty lists when there is nothing to extract.
 

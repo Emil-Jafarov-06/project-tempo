@@ -61,8 +61,9 @@ def build_context(req: MessageRequest, memories: list[Memory] | None = None) -> 
         lines.append("(empty)")
 
     lines += ["", "Open tasks:"]
+    event_labels = {e.id: label for label, e in zip(ctx.event_ids, events, strict=True)}
     for label, task in zip(ctx.task_ids, tasks, strict=True):
-        lines.append(f"{label}  {_describe_task(task, req, tz)}")
+        lines.append(f"{label}  {_describe_task(task, req, tz)}{_scheduled_note(task, req, event_labels)}")
     if not tasks:
         lines.append("(none)")
 
@@ -106,6 +107,22 @@ def _describe_task(task: Task, req: MessageRequest, tz: ZoneInfo) -> str:
         needs += f" (user estimated {task.est_minutes}, usually takes longer)"
     deadline = f"deadline {task.deadline.astimezone(tz):%a %d %b %H:%M}" if task.deadline else "no deadline"
     return f"{task.title} | {task.category} | priority {task.priority} | {needs} | {deadline}"
+
+
+def _scheduled_note(task: Task, req: MessageRequest, event_labels: dict) -> str:
+    """How much of the task already has blocks ahead in the calendar.
+
+    Live: "move the presentation to Saturday" got two new blocks, because nothing said it was scheduled.
+    """
+    ahead = [e for e in req.calendar.events if e.task_id == task.id and e.end > req.now]
+    if not ahead:
+        return ""
+    used = sum(int((e.end - e.start).total_seconds() // 60) for e in ahead)
+    labels = ", ".join(event_labels[e.id] for e in sorted(ahead, key=lambda e: e.start))
+    left = planned_minutes(task, req) - used
+    if left < 15:
+        return f" | fully scheduled as {labels}: to change when, move {labels}"
+    return f" | {used} min already scheduled as {labels}, {left} min left"
 
 
 def _free_time_lines(req: MessageRequest, tz: ZoneInfo) -> list[str]:
@@ -199,15 +216,27 @@ def build_router_context(req: MessageRequest) -> RouterContext:
     if not tasks:
         lines.append("(none)")
 
+    # Titles and the calendar let the Router answer "why is the gym on Monday?" (live: "I have no information
+    # about that", because the plan listed only "create Mon 28 Dec 19:00").
+    titles = {e.id: e.title for e in req.calendar.events}
     if req.last_plan and req.last_plan.operations:
         lines += ["", "Last plan proposed to the user (with its reasons):"]
         for op in req.last_plan.operations:
+            title = getattr(op, "title", None) or titles.get(getattr(op, "event_id", None), "an event")
             when = f" {op.start.astimezone(tz):%a %d %b %H:%M}" if hasattr(op, "start") else ""
-            lines.append(f"- {op.op}{when}: {op.reason}")
+            lines.append(f"- {op.op} {title}{when}: {op.reason}")
+
+    events = sorted(req.calendar.events, key=lambda e: e.start)[: MAX_TASKS * 2]
+    if events:
+        lines += ["", "Calendar:"]
+        for e in events:
+            fixed = " (fixed)" if e.is_fixed else ""
+            start, end = e.start.astimezone(tz), e.end.astimezone(tz)
+            lines.append(f"- {start:%a %d %b %H:%M}-{end:%H:%M} {e.title}{fixed}")
 
     if req.recent_turns:
         lines += ["", "Recent conversation:"]
-        lines += [f"{turn.role}: {turn.text}" for turn in req.recent_turns[-6:]]
+        lines += [f"{turn.role}: {turn.text}" for turn in req.recent_turns[-10:]]
 
     ctx.text = "\n".join(lines)
     return ctx

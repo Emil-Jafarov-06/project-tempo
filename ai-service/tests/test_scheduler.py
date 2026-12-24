@@ -93,3 +93,9 @@ def test_round_up():
     assert f"{_round_up(datetime(2026, 1, 1, 14, 0, tzinfo=BAKU)):%H:%M}" == "14:00"
     assert f"{_round_up(datetime(2026, 1, 1, 14, 7, tzinfo=BAKU)):%H:%M}" == "14:10"
     assert f"{_round_up(datetime(2026, 1, 1, 14, 5, 30, tzinfo=BAKU)):%H:%M}" == "14:10"
+
+
+def test_free_minutes_until_a_deadline(base_request):
+    finder = SlotFinder(MessageRequest.model_validate(base_request))
+    noon = datetime(2026, 11, 26, 12, 0, tzinfo=ZoneInfo("Asia/Baku"))
+    assert finder.free_minutes(noon) == 480 + 50 + 20  # Wed 14-22, Thu 09:00-09:50 and 11:40-12:00

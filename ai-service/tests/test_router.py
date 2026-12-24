@@ -58,7 +58,8 @@ def test_context_includes_last_plan_reasons(base_request):
         ],
     }
     text = build_router_context(MessageRequest.model_validate(base_request)).text
-    assert "- move Fri 27 Nov 07:00: Mornings are your best time." in text
+    assert "- move Reading - Chapter 4 Fri 27 Nov 07:00: Mornings are your best time." in text
+    assert "- Thu 26 Nov 10:00-11:30 Algorithms lecture (fixed)" in text  # the calendar, for "why" questions
 
 
 # ------------------------------------------------------------------ conversion
@@ -139,7 +140,7 @@ def test_route_sends_prompt_context_and_message(ctx):
     asyncio.run(route(llm, ctx, "hello"))
     [messages] = llm.calls
     assert messages[0]["content"] == SYSTEM_PROMPT
-    assert messages[1]["content"].endswith("Latest user message: hello")
+    assert messages[1]["content"].endswith('Latest user message: hello\nWrite "reply" in English.')
 
 
 def test_missing_label_is_matched_by_title_words(ctx):
@@ -170,3 +171,21 @@ def test_dated_fact_without_expiry_is_dropped(ctx):
         "Has an exam on 27 Nov",
         "Feels too tired to study after the gym",
     ]
+
+
+def test_a_reply_that_promises_calendar_changes_is_replaced(ctx):
+    # live: a reflection got "...gələn planlarda dinləmə vaxtlarına yer ayırdım" (no plan was made)
+    said = output(intents=["reflection"], reply="Afərin! Gələn planlarda dinləmə vaxtlarına yer ayırdım.")
+    result = to_result(said, ctx, "Bu gün fizikanı bitirdim, amma çox yoruldum")
+    assert result.reply == "Aydındır, növbəti planlarda bunu nəzərə alacağam."
+    english = to_result(output(reply="Great, I've scheduled a rest block."), ctx, "Thanks")
+    assert english.reply == "Got it, I'll keep that in mind for your next plans."
+
+
+def test_a_reply_in_another_language_is_replaced(ctx):
+    # live: "idmandan dərhal sonra dərs oxuya bilmirəm" got an English reply
+    said = output(reply="Got it, no studying right after the gym.")
+    result = to_result(said, ctx, "İdmandan dərhal sonra dərs oxuya bilmirəm")
+    assert result.reply == "Aydındır, növbəti planlarda bunu nəzərə alacağam."
+    kept = to_result(output(intents=["question"], reply="Bu, sənin seçdiyin vaxtdır."), ctx, "Niyə bazar?")
+    assert kept.reply == "Bu, sənin seçdiyin vaxtdır."

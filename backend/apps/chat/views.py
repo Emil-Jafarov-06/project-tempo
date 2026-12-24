@@ -154,12 +154,17 @@ class ChatMessagesView(APIView):
                     ev_date = date.fromisoformat(raw_date) if raw_date else date.today()
                 except ValueError:
                     ev_date = date.today()
+                outcome = ev.get("outcome") or TaskOutcomeLog.Outcome.DONE
+                if matched_task and outcome == TaskOutcomeLog.Outcome.DONE:
+                    # "I finished physics" closes the task, so it is not planned again
+                    matched_task.status = Task.Status.DONE
+                    matched_task.save(update_fields=["status", "updated_at"])
                 TaskOutcomeLog.objects.create(
                     user=request.user,
                     task=matched_task,
                     task_ref=ev.get("task_ref") or "task",
                     category=matched_task.category if matched_task else "General",
-                    outcome=ev.get("outcome") or TaskOutcomeLog.Outcome.DONE,
+                    outcome=outcome,
                     date=ev_date,
                     note=ev.get("note"),
                     source=TaskOutcomeLog.Source.CHAT,

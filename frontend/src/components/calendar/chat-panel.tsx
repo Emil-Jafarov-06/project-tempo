@@ -38,7 +38,9 @@ const QUICK_PROMPTS = [
 function describeOp(op: PlanOperation): string {
   switch (op.op) {
     case "create":
-      return `Create "${op.title}" (${formatTimeShort(op.start)}–${formatTimeShort(op.end)})`;
+      return `Create "${op.title}" (${formatTimeShort(op.start)}–${formatTimeShort(op.end)})${
+        op.recurrence === "weekly" ? ", every week" : ""
+      }`;
     case "move":
       return `Move block to ${formatTimeShort(op.start)}–${formatTimeShort(op.end)}`;
     case "resize":

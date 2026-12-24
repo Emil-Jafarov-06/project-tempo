@@ -249,3 +249,29 @@ def test_deleting_event_dismisses_stale_pending_plan():
     assert alice.get("/api/plans/?status=pending").json() == []
     proposal.refresh_from_db()
     assert proposal.status == PlanProposal.Status.REJECTED
+
+
+@pytest.mark.django_db
+def test_a_weekly_create_makes_a_repeating_event():
+    # "I play football every Tuesday at 18:00" -> one weekly event, not a single Tuesday
+    bob, user = _auth_client("plan-weekly@example.com")
+    proposal = PlanProposal.objects.create(
+        user=user,
+        model_version="qwen3.5:9b+planner-v12",
+        request_id="req-weekly",
+        operations=[
+            {
+                "op": "create",
+                "task_id": None,
+                "title": "Football",
+                "start": "2026-12-29T18:00:00+04:00",
+                "end": "2026-12-29T19:30:00+04:00",
+                "reason": "You play every Tuesday.",
+                "recurrence": "weekly",
+            }
+        ],
+    )
+    res = bob.post(f"/api/plans/{proposal.id}/resolve/", {"action": "approve"}, format="json")
+    assert res.status_code == 200
+    event = CalendarEvent.objects.get(user=user, title="Football")
+    assert event.recurrence == CalendarEvent.Recurrence.WEEKLY

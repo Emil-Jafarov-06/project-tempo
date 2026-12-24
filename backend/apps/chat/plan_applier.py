@@ -54,6 +54,8 @@ def apply_plan_operations(user, operations: list[dict]) -> list[dict]:
                 if task_id:
                     task = Task.objects.filter(id=task_id, user=user).first()
 
+                # "Football every Tuesday" comes back as one weekly event
+                weekly = raw_op.get("recurrence") == CalendarEvent.Recurrence.WEEKLY
                 created_ev = CalendarEvent.objects.create(
                     user=user,
                     task=task,
@@ -62,6 +64,9 @@ def apply_plan_operations(user, operations: list[dict]) -> list[dict]:
                     end=end,
                     is_fixed=False,
                     source=CalendarEvent.Source.AI,
+                    recurrence=(
+                        CalendarEvent.Recurrence.WEEKLY if weekly else CalendarEvent.Recurrence.NONE
+                    ),
                 )
                 undo_steps.append({"kind": "delete_created", "event_id": str(created_ev.id)})
                 applied.append(
@@ -72,6 +77,7 @@ def apply_plan_operations(user, operations: list[dict]) -> list[dict]:
                         "start": start.isoformat(),
                         "end": end.isoformat(),
                         "reason": reason,
+                        "recurrence": created_ev.recurrence,
                     }
                 )
 

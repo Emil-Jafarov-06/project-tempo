@@ -103,6 +103,29 @@ class SlotFinder:
             parts.append(f"{cursor:%H:%M}-{window_end:%H:%M}")
         return ", ".join(parts) or "none"
 
+    def free_minutes(self, until: datetime) -> int:
+        """Free minutes in work hours from now until `until`, breaks kept: how much of a task still fits."""
+        total = timedelta()
+        for day in self._days():
+            start, end = self._window(day, "any")
+            end = min(end, until)
+            cursor = start
+            for busy in self._sorted_busy():
+                b_start, b_end = busy.start - self.gap, busy.end + self.gap
+                if b_end <= cursor or b_start >= end:
+                    continue
+                if b_start > cursor:
+                    total += b_start - cursor
+                cursor = max(cursor, b_end)
+            if end > cursor:
+                total += end - cursor
+        return int(total.total_seconds() // 60)
+
+    def free_between(self, slot: Slot) -> bool:
+        """True if nothing else (with its break) overlaps the slot: a longer event that keeps its start."""
+        busy = self._busy.values()
+        return all(slot.end + self.gap <= b.start or slot.start >= b.end for b in busy)
+
     # ------------------------------------------------------------------ internals
 
     def _days(self) -> list[date]:

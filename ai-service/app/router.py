@@ -8,20 +8,21 @@ contract types, dropping anything unusable instead of failing the request.
 
 import re
 from dataclasses import dataclass
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel
 
+from app import lang
 from app.context import RouterContext
 from app.llm import OllamaClient
 from app.schemas import DetectedEvent, Intent
 
 # The examples in prompts/router.md use the year 2030 on purpose: if the model copies an example date,
 # _event() drops it as a future date instead of storing a wrong one.
-PROMPT_VERSION = "router-v4"
+PROMPT_VERSION = "router-v5"
 SYSTEM_PROMPT = (Path(__file__).parent / "prompts" / "router.md").read_text(encoding="utf-8")
 
 
@@ -74,7 +75,11 @@ class RouteResult:
 async def route(llm: OllamaClient, ctx: RouterContext, message: str) -> RouterOutput:
     messages = [
         {"role": "system", "content": SYSTEM_PROMPT},
-        {"role": "user", "content": f"{ctx.text}\n\nLatest user message: {message}"},
+        {
+            "role": "user",
+            "content": f"{ctx.text}\n\nLatest user message: {message}\n"
+            f'Write "reply" in {lang.NAMES[lang.detect(message)]}.',
+        },
     ]
     return await llm.chat_json("router", messages, RouterOutput, temperature=0.1)
 
@@ -89,6 +94,16 @@ DURATION = re.compile(
 WISH = re.compile(
     r"xoşla(y|yı)ram|sevirəm|istəyirəm|istərdim|\bi(?:'d| would)? (like|love|want)\b|\bi'd love\b"
     r"|хочу|хотел|люблю|нравится",
+    re.IGNORECASE,
+)
+
+
+# The Router never changes the calendar, so a reply saying it did is false (live, after "I finished physics
+# but I'm very tired": "...gələn planlarda dinləmə vaxtlarına yer ayırdım", "I set aside rest time").
+PROMISED = re.compile(
+    r"\bI(?:'ve| have)? (scheduled|added|booked|set aside|reserved|planned|moved|blocked|put)\b"
+    r"|ayırdım|əlavə etdim|planladım|qoydum|köçürdüm|yerləşdirdim|ayırmışam|planlamışam"
+    r"|запланировал|добавил|поставил|выделил|перенёс|перенес",
     re.IGNORECASE,
 )
 
@@ -110,8 +125,21 @@ def to_result(output: RouterOutput, ctx: RouterContext, message: str = "") -> Ro
     if not events and "schedule_change" not in intents and wants_time(message):
         intents = [i for i in intents if i != "chitchat"] + ["schedule_change"]
     # When a plan follows, the Planner writes the reply.
-    reply = None if "schedule_change" in intents else (output.reply or "Got it.")
+    reply = None if "schedule_change" in intents else _reply(output.reply, intents, message)
     return RouteResult(intents, events, facts, reply)
+
+
+def _reply(text: str | None, intents: list[str], message: str) -> str:
+    """The model's reply, unless it promises a calendar change or (except for answers) is in another language.
+
+    Live: an Azerbaijani message about the gym got an English reply.
+    """
+    language = lang.detect(message)
+    if not text or PROMISED.search(text):
+        return lang.t("noted", language)
+    if lang.detect(text) != language and "question" not in intents:
+        return lang.t("noted", language)
+    return text
 
 
 def _event(raw: RouterEvent, ctx: RouterContext) -> DetectedEvent | None:
@@ -146,6 +174,21 @@ DATED = re.compile(
 )
 
 
+WEEKDAY_NAMES = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+REPEATS = re.compile(r"\b(every|each|always|usually|weekly|on \w+days)\b", re.IGNORECASE)
+
+
+def _one_day(text: str, today: date) -> date | None:
+    """The date of the one weekday a fact names without saying it repeats ("dinner with parents on Sunday").
+
+    Live: that one-off was saved as a lasting constraint, so it would block every Sunday after.
+    """
+    named = [i for i, name in enumerate(WEEKDAY_NAMES) if re.search(rf"\b{name}\b", text, re.IGNORECASE)]
+    if len(named) != 1 or REPEATS.search(text):
+        return None
+    return today + timedelta(days=(named[0] - today.weekday()) % 7)
+
+
 def _fact(raw: RouterFact, ctx: RouterContext) -> Fact | None:
     text = raw.text.strip()
     if not text:
@@ -155,6 +198,9 @@ def _fact(raw: RouterFact, ctx: RouterContext) -> Fact | None:
         # the gym" also produced "Has gym on Wed 26 Nov" (constraint, high), which nobody said.
         return None
     expires_at = None
+    one_day = None if raw.expires else _one_day(text, ctx.today)
+    if one_day is not None:
+        expires_at = datetime.combine(one_day, time.max, ctx.timezone)
     if raw.expires:
         day = _parse_date(raw.expires)
         if day is None or day < ctx.today:  # unreadable or already expired: keep the fact, drop the expiry

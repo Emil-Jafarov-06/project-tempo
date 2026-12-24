@@ -144,8 +144,8 @@ def test_tasks_still_respect_work_hours_when_the_user_names_no_time():
 @pytest.mark.parametrize(
     ("message", "outside", "full"),
     [
-        ("Plan my reading today", "outside your work hours", "was full"),
-        ("Reading-i bu gün planla", "iş saatlarından kənardır", "dolu idi"),
+        ("Plan my reading today", "only had time outside your work hours", "was full"),
+        ("Reading-i bu gün planla", "yalnız iş saatlarından kənarda boş idi", "dolu idi"),
     ],
 )
 def test_reason_says_outside_work_hours_not_full(message, outside, full):

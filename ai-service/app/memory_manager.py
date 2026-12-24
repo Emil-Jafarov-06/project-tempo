@@ -7,7 +7,8 @@ For each fact (one "memory.ingest" job):
      delete (old one contradicted) or none (already known)
 Writes go to PostgreSQL first (source of truth), then Qdrant.
 
-Lifecycle (design doc 7.3): a new memory starts as "candidate" unless its importance is high.
+Lifecycle (design doc 7.3): a new memory starts as "candidate" unless its importance is high or it is a
+constraint the user stated (live: "I can't study right after the gym" waited as a candidate and was ignored).
 A candidate becomes "active" (used by the Planner) once it has been seen PROMOTE_AT times.
 Derived facts (from the backend's Analyzer, source "derived") are backed by weeks of data, so they start
 active and promote a matching candidate at once.
@@ -141,7 +142,7 @@ class MemoryManager:
 
 def _confirmed(fact: dict) -> bool:
     """Strong enough to use without waiting for more evidence."""
-    return fact["importance"] == "high" or fact.get("source") == "derived"
+    return fact["importance"] == "high" or fact.get("source") == "derived" or fact.get("type") == "constraint"
 
 
 def _promoted_status(target: Memory, fact: dict) -> str:

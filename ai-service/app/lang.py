@@ -6,7 +6,7 @@ added when a block had to go somewhere else than asked. Live: an Azerbaijani mes
 """
 
 import re
-from datetime import date
+from datetime import date, datetime
 
 CYRILLIC = re.compile(r"[а-яё]", re.IGNORECASE)
 # ə is only Azerbaijani; the words catch messages typed without it ("sabah axsam futbol").
@@ -127,6 +127,52 @@ TEXT = {
         "куда он попал.",
     },
     "as_asked": {"en": "As you asked.", "az": "İstədiyin kimi.", "ru": "Как ты просил."},
+    # The plain reason for a task block whose own reason had to go (live: "As you asked." on blocks the user
+    # never asked for, from "plan my open tasks").
+    "planned_free": {
+        "en": "Planned in your free time.",
+        "az": "Boş vaxtına planladım.",
+        "ru": "Поставил в твоё свободное время.",
+    },
+    "short_before_deadline": {
+        "en": "Only {fits} of the {need} min '{title}' needs fit before its deadline ({due}). "
+        "Could you free up some time before then, or move the deadline?",
+        "az": "'{title}' üçün lazım olan {need} dəqiqədən son tarixə ({due}) qədər yalnız {fits} dəqiqə "
+        "sığır. O vaxta qədər bir az vaxt boşalda və ya son tarixi dəyişə bilərsən?",
+        "ru": "Из {need} минут, нужных для '{title}', до дедлайна ({due}) помещается только {fits}. "
+        "Можешь освободить время раньше или сдвинуть дедлайн?",
+    },
+    "already_planned": {
+        "en": "'{title}' already has all its time in your calendar, so there's nothing to add.",
+        "az": "'{title}' üçün lazım olan bütün vaxt artıq təqvimindədir, əlavə etməyə ehtiyac yoxdur.",
+        "ru": "У '{title}' уже есть всё нужное время в календаре, добавлять нечего.",
+    },
+    "all_planned": {
+        "en": "Your open tasks already have all their time in your calendar, so there's nothing to add.",
+        "az": "Açıq tapşırıqların üçün lazım olan bütün vaxt artıq təqvimindədir, "
+        "əlavə etməyə bir şey yoxdur.",
+        "ru": "У твоих открытых задач уже есть всё нужное время в календаре, добавлять нечего.",
+    },
+    # The Planner changed nothing but its reply said it did (live: "I have kept tomorrow very light").
+    "nothing_changed": {
+        "en": "I didn't change your calendar this time. "
+        "Tell me which blocks to move or remove and I'll do it.",
+        "az": "Bu dəfə təqvimində heç nə dəyişmədim. Hansı blokları köçürüm və ya silim, de, edim.",
+        "ru": "В этот раз я ничего не менял в календаре. "
+        "Скажи, какие блоки перенести или убрать, и я сделаю.",
+    },
+    "weekly": {"en": " (every week)", "az": " (hər həftə)", "ru": " (каждую неделю)"},
+    "no_resize": {
+        "en": "I can't make '{title}' {minutes} min long: the next event starts too soon.",
+        "az": "'{title}' blokunu {minutes} dəqiqə edə bilmirəm: növbəti hadisə çox tez başlayır.",
+        "ru": "Не могу сделать '{title}' длиной {minutes} минут: следующее событие начинается слишком рано.",
+    },
+    # Router replies that promised calendar changes no plan made (live: "...yer ayırdım" for a reflection).
+    "noted": {
+        "en": "Got it, I'll keep that in mind for your next plans.",
+        "az": "Aydındır, növbəti planlarda bunu nəzərə alacağam.",
+        "ru": "Понял, учту это в следующих планах.",
+    },
     "done": {"en": "Done: {items}.", "az": "Hazırdır: {items}.", "ru": "Готово: {items}."},
     "removed": {"en": "{title} removed", "az": "{title} silindi", "ru": "{title} удалено"},
     "new_block": {"en": "New block", "az": "Yeni blok", "ru": "Новый блок"},
@@ -137,10 +183,11 @@ TEXT = {
         "az": "Bu həftə boş {part} vaxtı yox idi",
         "ru": "На этой неделе не было свободного времени {part}",
     },
+    # Live: "Friday morning is outside your work hours" for a morning whose work hours were full.
     "outside_hours": {
-        "en": "{asked} is outside your work hours",
-        "az": "{asked} iş saatlarından kənardır",
-        "ru": "{asked} — вне твоих рабочих часов",
+        "en": "{asked} only had time outside your work hours",
+        "az": "{asked} yalnız iş saatlarından kənarda boş idi",
+        "ru": "{asked} было свободно только вне рабочих часов",
     },
     "relaxed": {
         "en": ", so I used the first free time that fits on {day}.",
@@ -157,6 +204,14 @@ def t(key: str, lang: str, **values) -> str:
 
 def weekday(day: date, lang: str) -> str:
     return WEEKDAYS.get(lang, WEEKDAYS["en"])[day.weekday()]
+
+
+def when_day(moment: datetime, lang: str) -> str:
+    """ "Fri 25 Dec, 12:00" / "25 dekabr (cümə), 12:00" / "25 декабря (пятница), 12:00"."""
+    day = moment.date()
+    if lang in ("az", "ru"):
+        return f"{day.day} {MONTHS[lang][day.month - 1]} ({weekday(day, lang)}), {moment:%H:%M}"
+    return f"{moment:%a} {day.day} {MONTHS['en'][day.month - 1]}, {moment:%H:%M}"
 
 
 def day_and_part(day: date | None, part: str, lang: str) -> str:

@@ -77,7 +77,7 @@ def test_reschedule_message_uses_router_then_planner(req):
     assert response.events[0].outcome == "missed" and response.events[0].note == "tired after gym"
     assert response.plan.operations[0].op == "move"
     assert response.reply == "Moved it to Friday morning."
-    assert response.model_version == "qwen3:8b+router-v4+planner-v10"
+    assert response.model_version == "qwen3:8b+router-v5+planner-v12"
     [(user_id, facts)] = store.saved
     assert facts[0].text == "Feels too tired to study right after the gym"
     assert len(llm.calls) == 2  # exactly two LLM calls: router + planner
@@ -91,7 +91,7 @@ def test_chitchat_uses_one_llm_call_and_saves_nothing(req):
     )
     assert response.intents == ["chitchat"] and response.reply == "You're welcome!"
     assert response.plan is None and store.saved == [] and len(llm.calls) == 1
-    assert response.model_version == "qwen3:8b+router-v4"
+    assert response.model_version == "qwen3:8b+router-v5"
 
 
 def test_router_bad_json_twice_falls_back_to_keywords(req):
@@ -268,3 +268,15 @@ def test_labels_are_removed_from_reasons_too(req):
     }
     result = run(make_plan(req, ScriptedLLM(with_label)))
     assert result.plan.operations[0].reason == "Gym later."
+
+
+def test_a_no_change_reply_that_claims_a_change_is_replaced(req):
+    # live: "keep tomorrow light" -> no operations, reply "I have kept tomorrow very light"
+    said = {"reply": "I have kept tomorrow very light so you can rest.", "operations": []}
+    result = run(make_plan(req.model_copy(update={"message": "Keep tomorrow light"}), ScriptedLLM(said)))
+    assert result.plan is None and result.reply.startswith("I didn't change your calendar")
+    honest = {"reply": "Tomorrow is already free, so there's nothing to move.", "operations": []}
+    assert (
+        run(make_plan(req, ScriptedLLM(honest))).reply
+        == "Tomorrow is already free, so there's nothing to move."
+    )

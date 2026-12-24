@@ -88,6 +88,13 @@ def test_high_importance_starts_active(rows):
     assert next(iter(rows.values())).status == "active"
 
 
+def test_a_stated_constraint_starts_active(rows):
+    # live: "I can't study right after the gym" stayed a candidate, so the next plan ignored it
+    constraint = {**fact("Can't study right after the gym"), "type": "constraint"}
+    run(MemoryManager(ScriptedLLM(), FakeVectors()).ingest(constraint, job_id=2))
+    assert next(iter(rows.values())).status == "active"
+
+
 def test_retrying_the_same_job_does_not_duplicate(rows):
     manager = MemoryManager(ScriptedLLM(), FakeVectors())
     run(manager.ingest(fact(), job_id=7))

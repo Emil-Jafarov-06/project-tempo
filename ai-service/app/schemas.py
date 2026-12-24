@@ -108,6 +108,7 @@ class CreateOp(Model):
     start: AwareDatetime
     end: AwareDatetime
     reason: str  # shown to the user in Plan Review
+    recurrence: Literal["none", "weekly"] = "none"  # "weekly": repeats every week at this time
 
 
 class MoveOp(Model):

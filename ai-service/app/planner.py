@@ -6,10 +6,12 @@ contract's Plan, using the Scheduler to find exact free minutes. So prompt
 changes never touch the contract, and overlaps can't come from the model.
 """
 
+import math
 import re
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Literal
+from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel
 
@@ -19,9 +21,10 @@ from app.llm import OllamaClient
 from app.scheduler import Part, Slot, SlotFinder
 from app.schemas import CreateOp, DeleteOp, MessageRequest, MoveOp, Operation, Plan, ResizeOp
 
-PROMPT_VERSION = "planner-v11"
+PROMPT_VERSION = "planner-v12"
 SYSTEM_PROMPT = (Path(__file__).parent / "prompts" / "planner.md").read_text(encoding="utf-8")
 DEFAULT_MINUTES = 60
+LONGEST_BLOCK = 120  # longer task blocks are split (the prompt asks for blocks of 60-120 min)
 
 PART_WORDS = {
     "morning": re.compile(r"morning|before work|before lunch|səhər|утр", re.IGNORECASE),
@@ -87,6 +90,17 @@ LENGTH_WORDS = re.compile(
     r"\b(shorter|longer|shorten|lengthen|extend)\b|qısalt|uzat|короче|длиннее|сократ|продли|укорот",
     re.IGNORECASE,
 )
+# "Every Tuesday", "hər çərşənbə axşamı", "каждый вторник": a weekly event.
+EVERY_WORDS = re.compile(
+    r"\b(every|each)\s+(mon|tue|wed|thu|fri|sat|sun|week)|\bweekly\b|\bhər\s+(həftə|bazar|çərşənbə|cümə|şənbə)"
+    r"|каждую|каждый|каждое|еженедельно",
+    re.IGNORECASE,
+)
+# "30 minutes shorter", "1 saat uzat", "на 30 минут короче": by how much an event's length changes.
+AMOUNT_OF_TIME = re.compile(
+    r"(?P<n>\d+)\s*-?\s*(?P<unit>min\w*|hours?|hrs?|h\b|saat\w*|dəq\w*|deq\w*|час\w*|мин\w*)", re.IGNORECASE
+)
+LESS_WORDS = re.compile(r"\b(shorter|shorten|less)\b|qısa|azalt|короче|сократ|укорот|меньше", re.IGNORECASE)
 # An amount of time in the message ("two 30-minute sessions", "2 saat"): then the amount is the user's.
 AMOUNT = re.compile(r"\d+\s*-?\s*(min|minute|hour|hr|h\b|saat|dəq|deq|час|мин)", re.IGNORECASE)
 
@@ -124,6 +138,18 @@ def names_day(message: str, day: date | None, today: date) -> bool:
     return bool(WEEKDAY_WORDS[day.weekday()].search(message))
 
 
+def names_when(text: str) -> bool:
+    """True if the text names a day, a part of the day or a clock time."""
+    return bool(
+        any(words.search(text) for words in WEEKDAY_WORDS)
+        or any(words.search(text) for words in PART_WORDS.values())
+        or TODAY_WORDS.search(text)
+        or TOMORROW_WORDS.search(text)
+        or _dates_in(text)
+        or re.search(r"\b([01]?\d|2[0-3]):[0-5]\d\b", text)
+    )
+
+
 def _dates_in(message: str) -> set[tuple[int, int]]:
     """(day, month) pairs written in the message: "15 dekabr", "Dec 15", "dekabrın 15-i", "15.12"."""
     found = set()
@@ -158,6 +184,7 @@ class LLMOperation(BaseModel):
     time: str | None = None  # "18:00", only when the user named an exact time
     keep_day: bool = False  # the user named this day: never move the block to another day
     keep_part: bool = False  # the user named this part of the day: never use another part
+    weekly: bool = False  # the user said it repeats every week ("every Tuesday")
     reason: str
 
 
@@ -216,7 +243,9 @@ def to_plan(
     for op in ordered:
         try:
             if op.op == "move" and LENGTH_WORDS.search(req.message) and not MOVE_WORDS.search(req.message):
-                op = _as_resize(op, events, ctx)
+                op = _as_resize(op, events, ctx, req.message)
+            elif op.op == "resize" and single:
+                op = _users_length(op, events, ctx, req.message)
             if single and op.op not in ("delete", "resize") and not (op.op == "schedule" and op.task):
                 op = _users_time(_users_day(op, req.message, finder), req.message)
             if op.op == "delete":
@@ -264,6 +293,8 @@ def to_plan(
                     task is None,
                 )
                 finder.reserve(object(), slot)
+                # Weekly only when the user said so: the model sometimes marks a one-off as repeating.
+                weekly = task is None and bool(EVERY_WORDS.search(req.message)) and (op.weekly or single)
                 operations.append(
                     CreateOp(
                         task_id=task.id if task else None,
@@ -271,6 +302,7 @@ def to_plan(
                         start=slot.start,
                         end=slot.end,
                         reason=reason,
+                        recurrence="weekly" if weekly else "none",
                     )
                 )
         # Collect every problem instead of stopping at the first, so one repair round can fix them all.
@@ -366,12 +398,15 @@ def _fit_to_need(
     deleted = {ctx.event_ids.get(op.event) for op in ops if op.op == "delete"}
     moving = bool(MOVE_WORDS.search(req.message))
     capped = not (AMOUNT.search(req.message) or MORE_WORDS.search(req.message))
+    more = bool(MORE_WORDS.search(req.message))
     used = {task_id: _scheduled(task_id, req, deleted) for task_id in tasks}
     converted: set = set()
     result: list[LLMOperation] = []
     errors: list[str] = []
     dropped: list[str] = []
     for op in ops:
+        if op.op == "schedule" and not op.task:
+            op = _linked_by_title(op, ctx, tasks)
         task_id = ctx.task_ids.get(op.task or "") if op.op == "schedule" else None
         if task_id not in tasks:
             result.append(op)
@@ -397,26 +432,98 @@ def _fit_to_need(
             touched.add(label)
             result.append(op.model_copy(update={"op": "move", "event": label, "task": None, "minutes": None}))
             continue
+        left = planned_minutes(task, req) - used[task_id]
+        # Live: "...finish the essay, read chapter 5 and go running 3 x 30 min" scheduled the essay and the
+        # reading a second time; the "30 min" was the running's. A fully scheduled task gets nothing new.
+        if left < 15 and not more:
+            dropped.append(task.title)
+            continue
         if capped:
-            left = planned_minutes(task, req) - used[task_id]
-            if left < 15:
-                dropped.append(task.title)
-                continue
             minutes = min(op.minutes or left, left)
             used[task_id] += minutes
             op = op.model_copy(update={"minutes": minutes})
-        result.append(op)
+            result += _split(op, minutes, task, req)
+        else:
+            result.append(op)
     if dropped and not result and not errors:
-        user = lang.t("already_planned", lang.detect(req.message), title=dropped[0])
+        language = lang.detect(req.message)
+        if len(set(dropped)) > 1:
+            user = lang.t("all_planned", language)
+        else:
+            user = lang.t("already_planned", language, title=dropped[0])
         errors.append(Problem(f"'{dropped[0]}' already has all its time in the calendar.", user))
     return result, errors
 
 
-def _as_resize(op: LLMOperation, events: dict, ctx: PlannerContext) -> LLMOperation:
+def _linked_by_title(op: LLMOperation, ctx: PlannerContext, tasks: dict) -> LLMOperation:
+    """A new block titled like an open task works on that task (live: "Thesis draft" blocks with "task": null
+    ignored the task's deadline and ran past it).
+    """
+    title = (op.title or "").strip().lower()
+    if len(title) < 4:
+        return op
+    titles = {label: tasks[task_id].title.lower() for label, task_id in ctx.task_ids.items()}
+    found = [label for label, name in titles.items() if title == name]
+    if not found and len(title) >= 6:
+        found = [label for label, name in titles.items() if title in name or name in title]
+    return op.model_copy(update={"task": found[0]}) if len(found) == 1 else op
+
+
+def _split(op: LLMOperation, minutes: int, task, req: MessageRequest) -> list[LLMOperation]:
+    """A task block longer than LONGEST_BLOCK becomes equal blocks on the following days (live: a 4-hour essay
+    block). On the user's named day they stay on that day; never past the deadline or the week.
+    """
+    if minutes <= LONGEST_BLOCK:
+        return [op]
+    count = math.ceil(minutes / LONGEST_BLOCK)
+    size = math.ceil(minutes / count / 5) * 5
+    sizes = [size] * (count - 1) + [minutes - size * (count - 1)]
+    last = req.calendar.week_start + timedelta(days=6)
+    if task.deadline is not None:
+        last = min(last, task.deadline.astimezone(ZoneInfo(req.profile.timezone)).date())
+    try:
+        first = date.fromisoformat(op.day) if op.day else None
+    except ValueError:
+        first = None
+    blocks = []
+    for i, length in enumerate(sizes):
+        day = op.day
+        if first is not None and not op.keep_day and i > 0:
+            later = first + timedelta(days=i)
+            day = later.isoformat() if later <= last else None
+        part = op.part if i == 0 else "any"
+        blocks.append(op.model_copy(update={"minutes": length, "day": day, "part": part}))
+    return blocks
+
+
+def _users_length(op: LLMOperation, events: dict, ctx: PlannerContext, message: str) -> LLMOperation:
+    """The length the user asked for, worked out in code ("30 minutes shorter" on 90 min = 60).
+
+    Live: "make the team meeting 30 minutes shorter" came back as a resize to its own length.
+    """
+    event = events.get(ctx.event_ids.get(op.event or ""))
+    if event is None:
+        return op
+    current = _minutes(event)
+    amounts = AMOUNT_OF_TIME.findall(message)
+    if len(amounts) == 1 and LENGTH_WORDS.search(message):
+        n, unit = amounts[0]
+        change = int(n) * (60 if unit.lower().startswith(("h", "saat", "час")) else 1)
+        to = re.search(rf"\b(to|до)\s+{n}\b", message, re.IGNORECASE)
+        new = change if to else current - change if LESS_WORDS.search(message) else current + change
+        return op.model_copy(update={"minutes": new})
+    if op.minutes == current:
+        raise ValueError(f'{op.event}: "minutes" is the new length; {current} is the length it already has.')
+    return op
+
+
+def _as_resize(op: LLMOperation, events: dict, ctx: PlannerContext, message: str) -> LLMOperation:
     """ "Make the team meeting 30 minutes shorter" came back as a move with the same length (live)."""
     event = events.get(ctx.event_ids.get(op.event or ""))
     if event is None:
         return op
+    if AMOUNT_OF_TIME.search(message):
+        return _users_length(op.model_copy(update={"op": "resize"}), events, ctx, message)
     if op.minutes and op.minutes != _minutes(event):
         return op.model_copy(update={"op": "resize"})
     raise ValueError(
@@ -604,6 +711,8 @@ def _true_reason(
     """
     if used == (day, op.part):
         return op.reason
+    # The model's reason is about the time it asked for ("...for tomorrow morning"), not the time used.
+    own = "" if names_when(op.reason) else f"{op.reason.rstrip()} "
     asked = lang.day_and_part(day, op.part, language)
     if outside_hours:
         full = lang.t("outside_hours", language, asked=asked)
@@ -617,7 +726,7 @@ def _true_reason(
     used_day = lang.weekday(slot.start.date(), language)
     if language == "en":
         full = full[:1].upper() + full[1:]
-    return f"{op.reason.rstrip()} {full}{lang.t('relaxed', language, day=used_day)}"
+    return f"{own}{full}{lang.t('relaxed', language, day=used_day)}"
 
 
 FIXED_CLAIM = re.compile(r"\bfixed\b|sabit|фиксир", re.IGNORECASE)

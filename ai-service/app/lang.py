@@ -147,6 +147,21 @@ TEXT = {
         "az": "'{title}' üçün lazım olan bütün vaxt artıq təqvimindədir, əlavə etməyə ehtiyac yoxdur.",
         "ru": "У '{title}' уже есть всё нужное время в календаре, добавлять нечего.",
     },
+    "all_planned": {
+        "en": "Your open tasks already have all their time in your calendar, so there's nothing to add.",
+        "az": "Açıq tapşırıqların üçün lazım olan bütün vaxt artıq təqvimindədir, "
+        "əlavə etməyə bir şey yoxdur.",
+        "ru": "У твоих открытых задач уже есть всё нужное время в календаре, добавлять нечего.",
+    },
+    # The Planner changed nothing but its reply said it did (live: "I have kept tomorrow very light").
+    "nothing_changed": {
+        "en": "I didn't change your calendar this time. "
+        "Tell me which blocks to move or remove and I'll do it.",
+        "az": "Bu dəfə təqvimində heç nə dəyişmədim. Hansı blokları köçürüm və ya silim, de, edim.",
+        "ru": "В этот раз я ничего не менял в календаре. "
+        "Скажи, какие блоки перенести или убрать, и я сделаю.",
+    },
+    "weekly": {"en": " (every week)", "az": " (hər həftə)", "ru": " (каждую неделю)"},
     "no_resize": {
         "en": "I can't make '{title}' {minutes} min long: the next event starts too soon.",
         "az": "'{title}' blokunu {minutes} dəqiqə edə bilmirəm: növbəti hadisə çox tez başlayır.",
@@ -168,10 +183,11 @@ TEXT = {
         "az": "Bu həftə boş {part} vaxtı yox idi",
         "ru": "На этой неделе не было свободного времени {part}",
     },
+    # Live: "Friday morning is outside your work hours" for a morning whose work hours were full.
     "outside_hours": {
-        "en": "{asked} is outside your work hours",
-        "az": "{asked} iş saatlarından kənardır",
-        "ru": "{asked} — вне твоих рабочих часов",
+        "en": "{asked} only had time outside your work hours",
+        "az": "{asked} yalnız iş saatlarından kənarda boş idi",
+        "ru": "{asked} было свободно только вне рабочих часов",
     },
     "relaxed": {
         "en": ", so I used the first free time that fits on {day}.",

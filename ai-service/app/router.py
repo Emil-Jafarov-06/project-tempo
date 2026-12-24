@@ -8,7 +8,7 @@ contract types, dropping anything unusable instead of failing the request.
 
 import re
 from dataclasses import dataclass
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Literal
 from uuid import UUID
@@ -174,6 +174,21 @@ DATED = re.compile(
 )
 
 
+WEEKDAY_NAMES = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+REPEATS = re.compile(r"\b(every|each|always|usually|weekly|on \w+days)\b", re.IGNORECASE)
+
+
+def _one_day(text: str, today: date) -> date | None:
+    """The date of the one weekday a fact names without saying it repeats ("dinner with parents on Sunday").
+
+    Live: that one-off was saved as a lasting constraint, so it would block every Sunday after.
+    """
+    named = [i for i, name in enumerate(WEEKDAY_NAMES) if re.search(rf"\b{name}\b", text, re.IGNORECASE)]
+    if len(named) != 1 or REPEATS.search(text):
+        return None
+    return today + timedelta(days=(named[0] - today.weekday()) % 7)
+
+
 def _fact(raw: RouterFact, ctx: RouterContext) -> Fact | None:
     text = raw.text.strip()
     if not text:
@@ -183,6 +198,9 @@ def _fact(raw: RouterFact, ctx: RouterContext) -> Fact | None:
         # the gym" also produced "Has gym on Wed 26 Nov" (constraint, high), which nobody said.
         return None
     expires_at = None
+    one_day = None if raw.expires else _one_day(text, ctx.today)
+    if one_day is not None:
+        expires_at = datetime.combine(one_day, time.max, ctx.timezone)
     if raw.expires:
         day = _parse_date(raw.expires)
         if day is None or day < ctx.today:  # unreadable or already expired: keep the fact, drop the expiry

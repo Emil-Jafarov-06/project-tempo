@@ -10,7 +10,15 @@ import re
 from datetime import date, datetime, timedelta
 
 from app import lang
-from app.planner import CLOCK, TODAY_WORDS, TOMORROW_WORDS, WEEKDAY_WORDS, _dates_in
+from app.planner import (
+    CLOCK,
+    PART_WORDS,
+    RELAXED_MARKERS,
+    TODAY_WORDS,
+    TOMORROW_WORDS,
+    WEEKDAY_WORDS,
+    _dates_in,
+)
 from app.schemas import CreateOp, DeleteOp, MoveOp, Operation, Plan, ResizeOp
 
 ANY_DIGIT_IN_BRACKETS = re.compile(r"\s*\([^()]*\d[^()]*\)")
@@ -43,6 +51,17 @@ def _wrong_day(text: str, days: set[date], today: date | None = None) -> bool:
     return any((d, m) not in {(x.day, x.month) for x in days} for d, m in _dates_in(text))
 
 
+def _wrong_part(text: str, start: datetime) -> bool:
+    """True if the text names a part of the day the block isn't in (live: "...for tomorrow morning" at 12:10).
+
+    The note code adds when it had to use another time names the asked part on purpose, so it is skipped.
+    """
+    if any(marker in text for marker in RELAXED_MARKERS):
+        return False
+    actual = "morning" if start.hour < 12 else "afternoon" if start.hour < 18 else "evening"
+    return any(words.search(text) for part, words in PART_WORDS.items() if part != actual)
+
+
 def _names_a_day(text: str) -> bool:
     return bool(
         any(words.search(text) for words in WEEKDAY_WORDS)
@@ -64,7 +83,7 @@ def reason(text: str, op: Operation, language: str, today: date | None = None) -
     wrong = THIRD_PERSON.search(text) or (language != "en" and PROMPT_WORDS.search(text))
     if isinstance(op, DeleteOp):
         return lang.t("as_asked", language) if wrong else text
-    if not wrong and not _wrong_day(text, {op.start.date()}, today):
+    if not wrong and not _wrong_day(text, {op.start.date()}, today) and not _wrong_part(text, op.start):
         return text
     # A task block Tempo placed on its own was never "asked for" in those words (live: "plan my tasks").
     task_block = isinstance(op, CreateOp) and op.task_id is not None
@@ -102,7 +121,8 @@ def summary(plan: Plan, titles: dict, language: str) -> str:
     parts = []
     for op in plan.operations:
         if isinstance(op, CreateOp):
-            parts.append(f"{op.title} — {when(op.start, op.end, language)}")
+            weekly = lang.t("weekly", language) if op.recurrence == "weekly" else ""
+            parts.append(f"{op.title} — {when(op.start, op.end, language)}{weekly}")
         elif isinstance(op, (MoveOp, ResizeOp)):
             parts.append(f"{titles.get(op.event_id, '?')} → {when(op.start, op.end, language)}")
         else:

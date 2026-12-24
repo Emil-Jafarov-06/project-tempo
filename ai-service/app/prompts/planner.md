@@ -49,6 +49,10 @@ Following the request:
 - Use the length shown in "needs N min" (or "N min left"). If a task needs more than 120 min, schedule it as several blocks
   of 60-120 min, preferably on different days, all before its deadline. The blocks must add up to the
   full "needs N min" (300 min = for example 120 + 120 + 60).
+- To keep a day light or free (illness, a busy day), "move" that day's non-fixed blocks to other days before
+  their deadlines. Don't answer with no operations, and never say you changed something you didn't.
+- "weekly": true ONLY for a new activity the user says repeats ("every Tuesday", "hər bazar", "каждую
+  пятницу"). Place its first time this week.
 - Do what the user asked and nothing more. Do not touch unrelated events.
 
 Writing:

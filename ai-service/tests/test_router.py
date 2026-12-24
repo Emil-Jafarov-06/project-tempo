@@ -189,3 +189,12 @@ def test_a_reply_in_another_language_is_replaced(ctx):
     assert result.reply == "Aydındır, növbəti planlarda bunu nəzərə alacağam."
     kept = to_result(output(intents=["question"], reply="Bu, sənin seçdiyin vaxtdır."), ctx, "Niyə bazar?")
     assert kept.reply == "Bu, sənin seçdiyin vaxtdır."
+
+
+def test_a_fact_about_one_coming_weekday_expires_that_day(ctx):
+    # live: "dinner with my parents on Sunday at 19:00" was saved as a lasting constraint
+    once = fact(text="Has dinner with parents on Sunday at 19:00", type="constraint", importance="high")
+    weekly = fact(text="Plays football every Tuesday at 18:00", type="constraint", importance="high")
+    first, second = to_result(output(facts=[once, weekly]), ctx).facts
+    assert first.expires_at is not None and first.expires_at.date().isoformat() == "2026-11-29"  # Sunday
+    assert second.expires_at is None

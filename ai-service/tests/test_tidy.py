@@ -86,3 +86,9 @@ def test_a_reply_naming_days_for_blocks_on_several_days_becomes_a_summary():
     text = "Workout on Thursday and the film on Saturday."  # true, but which is which can't be checked
     assert reply(text, plan, {}, "en").startswith("Done: İdman — Thu 17 Dec")
     assert reply("Both are in your free evenings.", plan, {}, "en") == "Both are in your free evenings."
+
+
+def test_a_reason_naming_another_part_of_the_day_is_replaced():
+    # live: "...for tomorrow morning" on a block at 12:10
+    assert reason("Fits your morning focus.", GYM, "en") == "As you asked."
+    assert reason("Evenings suit a workout.", GYM, "en") == "Evenings suit a workout."

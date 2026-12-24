@@ -305,11 +305,8 @@ def test_keep_part_is_ignored_when_the_user_named_no_part_of_day(base_request):
     assert errors == []
     [block] = plan.operations
     assert block.start.date().isoformat() == "2026-11-26" and block.start.hour < 17  # tomorrow, earlier
-    # the model's reason said "evening"; code adds what really happened, so the reason stays true
-    assert block.reason == (
-        "Evenings suit a workout. Thursday evening was full, "
-        "so I used the first free time that fits on Thursday."
-    )
+    # the model's reason was about the evening it asked for; code says what really happened instead
+    assert block.reason == "Thursday evening was full, so I used the first free time that fits on Thursday."
 
 
 def test_reason_is_unchanged_when_placed_as_proposed(req, ctx):
@@ -575,8 +572,9 @@ def test_resize_keeps_the_start(base_request):
         assert errors == []
         [op] = plan.operations
         assert op.op == "resize" and times(op) == "2026-11-27T11:00:00+04:00 / 2026-11-27T12:00:00+04:00"
-    _, errors = to_plan(llm_plan({"op": "move", "event": "E3", "day": "2026-11-27"}), ctx, req)
-    assert "resize" in errors[0]  # same length: back to the model to give the new one
+    vague = req.model_copy(update={"message": "Make the team meeting shorter"})
+    _, errors = to_plan(llm_plan({"op": "move", "event": "E3", "day": "2026-11-27"}), ctx, vague)
+    assert "resize" in errors[0]  # no new length anywhere: back to the model to give one
 
 
 def test_a_longer_event_must_not_run_into_the_next(base_request):
@@ -628,3 +626,70 @@ def test_too_little_time_before_a_deadline_says_how_much_fits(base_request):
     _, errors = to_plan(proposal, ctx, req)
     assert errors[0].user.startswith("Only ") and "of the 600 min 'Thesis draft' needs" in errors[0].user
     assert "(Thu 26 Nov, 12:00)" in errors[0].user
+
+
+# ------------------------------------------------------------------ second live round (24 Dec)
+
+
+def test_a_block_titled_like_a_task_works_on_that_task(req, ctx):
+    # live: "Thesis draft" blocks came with "task": null, so its deadline was ignored
+    plan, _ = to_plan(llm_plan({"op": "schedule", "title": "Reading - Chapter 4", "minutes": 60}), ctx, req)
+    assert str(plan.operations[0].task_id) == "33333333-3333-4333-8333-333333333333"
+
+
+def test_a_long_task_block_is_split_over_the_following_days(base_request):
+    # live: the history essay (240 min) was one 4-hour block
+    base_request["tasks"][0]["est_minutes"] = 200  # x 1.3 = 260 min
+    req = MessageRequest.model_validate(base_request)
+    plan, errors = to_plan(
+        llm_plan({"op": "schedule", "task": "T1", "day": "2026-11-26"}), build_context(req), req
+    )
+    assert errors == []
+    assert [minutes(op) for op in plan.operations] == [90, 90, 80]
+    assert [op.start.day for op in plan.operations] == [26, 27, 28]  # before the deadline (Sat 28)
+
+
+def test_a_fully_scheduled_task_is_dropped_even_when_the_message_has_amounts(base_request):
+    # live: "...finish the essay and go running 3 times for 30 minutes" scheduled the essay a second time
+    req, ctx = with_event(
+        base_request,
+        "Gym",
+        "2026-11-26T18:00:00+04:00",
+        "2026-11-26T19:00:00+04:00",
+        task_id=GYM_TASK,
+        message="Do the gym and go running for 30 minutes",
+    )
+    proposal = llm_plan(
+        {"op": "schedule", "task": "T2", "day": "2026-11-27"},
+        {"op": "schedule", "title": "Running", "minutes": 30, "day": "2026-11-27"},
+    )
+    plan, errors = to_plan(proposal, ctx, req)
+    assert errors == [] and [op.title for op in plan.operations] == ["Running"]
+
+
+def test_the_new_length_is_worked_out_from_the_message(base_request):
+    # live: "30 minutes shorter" came back as a resize to the length it already had
+    req, ctx = with_event(
+        base_request,
+        "Team meeting",
+        "2026-11-27T11:00:00+04:00",
+        "2026-11-27T12:30:00+04:00",
+        message="Make the team meeting 30 minutes shorter",
+    )
+    plan, errors = to_plan(llm_plan({"op": "resize", "event": "E3", "minutes": 90}), ctx, req)
+    assert errors == [] and minutes(plan.operations[0]) == 60
+    longer = req.model_copy(update={"message": "Extend the team meeting by 1 hour"})
+    plan, _ = to_plan(llm_plan({"op": "resize", "event": "E3", "minutes": 90}), ctx, longer)
+    assert minutes(plan.operations[0]) == 150
+
+
+def test_every_week_makes_a_weekly_block(req, ctx):
+    weekly = req.model_copy(update={"message": "I play football every Friday at 18:00"})
+    proposal = llm_plan(
+        {"op": "schedule", "title": "Football", "minutes": 90, "day": "2026-11-27", "time": "18:00"}
+    )
+    plan, _ = to_plan(proposal, ctx, weekly)
+    assert plan.operations[0].recurrence == "weekly"
+    once = req.model_copy(update={"message": "Football on Friday at 18:00"})
+    plan, _ = to_plan(proposal.model_copy(), ctx, once)
+    assert plan.operations[0].recurrence == "none"

@@ -57,6 +57,7 @@ export interface CreateOp {
   start: string;
   end: string;
   reason: string;
+  recurrence?: "none" | "weekly";
 }
 
 export interface MoveOp {

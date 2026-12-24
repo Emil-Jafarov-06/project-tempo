@@ -693,3 +693,20 @@ def test_every_week_makes_a_weekly_block(req, ctx):
     once = req.model_copy(update={"message": "Football on Friday at 18:00"})
     plan, _ = to_plan(proposal.model_copy(), ctx, once)
     assert plan.operations[0].recurrence == "none"
+
+
+def test_an_untitled_block_whose_reason_names_a_task_works_on_it(req, ctx):
+    # eval: untitled "New block"s with the reason "...for the Reading - Chapter 4..." ignored its deadline
+    op = {"op": "schedule", "minutes": 60, "reason": "First block for Reading - Chapter 4."}
+    plan, _ = to_plan(LLMPlan.model_validate({"reply": "ok", "operations": [op]}), ctx, req)
+    assert plan.operations[0].title == "Reading - Chapter 4" and plan.operations[0].task_id is not None
+
+
+def test_a_weekly_block_on_another_weekday_than_named_is_a_one_off(req, ctx):
+    # eval: "football every Tuesday" (Tuesday already past) landed on Wednesday as a weekly event
+    message = "I have football practice every Tuesday at 18:00"
+    proposal = llm_plan(
+        {"op": "schedule", "title": "Football", "minutes": 90, "day": "2026-11-25", "time": "18:00"}
+    )
+    plan, _ = to_plan(proposal, ctx, req.model_copy(update={"message": message}))
+    assert plan.operations[0].start.weekday() == 2 and plan.operations[0].recurrence == "none"

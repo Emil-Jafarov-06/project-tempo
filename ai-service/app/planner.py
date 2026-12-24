@@ -295,6 +295,9 @@ def to_plan(
                 finder.reserve(object(), slot)
                 # Weekly only when the user said so: the model sometimes marks a one-off as repeating.
                 weekly = task is None and bool(EVERY_WORDS.search(req.message)) and (op.weekly or single)
+                # Eval: "football every Tuesday" landed on a Wednesday; repeating that every week is worse
+                named = [i for i, words in enumerate(WEEKDAY_WORDS) if words.search(req.message)]
+                weekly = weekly and (not named or slot.start.astimezone(finder.tz).weekday() in named)
                 operations.append(
                     CreateOp(
                         task_id=task.id if task else None,
@@ -460,12 +463,13 @@ def _linked_by_title(op: LLMOperation, ctx: PlannerContext, tasks: dict) -> LLMO
     ignored the task's deadline and ran past it).
     """
     title = (op.title or "").strip().lower()
-    if len(title) < 4:
-        return op
     titles = {label: tasks[task_id].title.lower() for label, task_id in ctx.task_ids.items()}
-    found = [label for label, name in titles.items() if title == name]
+    found = [label for label, name in titles.items() if title == name] if len(title) >= 4 else []
     if not found and len(title) >= 6:
         found = [label for label, name in titles.items() if title in name or name in title]
+    if not found and not title:
+        # Eval: untitled "New block"s whose reasons said "...for the History essay"
+        found = [label for label, name in titles.items() if name in op.reason.lower()]
     return op.model_copy(update={"task": found[0]}) if len(found) == 1 else op
 
 
